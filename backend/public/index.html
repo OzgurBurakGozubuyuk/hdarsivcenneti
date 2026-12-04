@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="tr">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Kişisel Sinema ve Dizi Arşiv Yönetim Sistemi.">
+  <title>CineLog | Arşiv</title>
+
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <link rel="stylesheet" href="css/style.css?v=4">
+</head>
+
+<body>
+
+  <!-- Auth Overlay -->
+  <div id="authOverlay" class="auth-overlay">
+    <div class="auth-box">
+      <div style="text-align:center; font-size: 2rem; color: var(--accent-color); margin-bottom: 10px;">
+        <i class="fa-solid fa-film"></i>
+      </div>
+      <h2 id="authTitle" style="text-align: center; margin-bottom: 20px; color: var(--text-primary);">Giriş Yap</h2>
+      <div class="form-group">
+        <label class="form-label">Kullanıcı Adı</label>
+        <input type="text" id="authUsername" class="form-input" placeholder="Kullanıcı adınız">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Şifre</label>
+        <input type="password" id="authPassword" class="form-input" placeholder="Şifreniz">
+      </div>
+      <button class="btn btn-primary" style="width: 100%; margin-top: 10px; font-weight: 500;" id="authSubmitBtn"
+        onclick="handleAuth()">Giriş Yap</button>
+      <p class="auth-switch" onclick="toggleAuthMode()" id="authSwitchText">Hesabın yok mu? Kayıt Ol</p>
+    </div>
+  </div>
+
+  <div class="app-container" id="appContainer" style="display: none;">
+
+    <header class="navbar">
+      <a href="/" class="nav-brand">
+        <div class="logo-text">
+          <h1>CineLog</h1>
+          <p class="tagline">Personal Archive</p>
+        </div>
+      </a>
+
+
+
+      <div class="search-box">
+        <i class="fa-solid fa-magnifying-glass search-icon"></i>
+        <input type="text" id="searchInput" placeholder="Search title, director, or genre..." autocomplete="off">
+        <button id="clearSearchBtn" class="clear-search-btn" title="Temizle" style="display: none;">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="nav-actions">
+        <button id="seedDataBtn" class="btn btn-secondary" title="Örnek filmleri yükle">
+          <i class="fa-solid fa-database"></i> Örnek Veri
+        </button>
+        <button id="openAddModalBtn" class="btn btn-primary">
+          <i class="fa-solid fa-plus"></i> Yeni Ekle
+        </button>
+      </div>
+
+      <div class="user-profile-nav" id="userProfileNav" style="margin-left: 20px;">
+        <div onclick="openProfilePage()" style="display:flex; align-items:center; gap:12px; cursor:pointer;">
+          <span class="nav-username" id="navUsername" style="font-weight: 500;">Kullanıcı</span>
+          <img src="" alt="Profile" id="navAvatar" class="nav-avatar">
+        </div>
+        <button class="btn btn-sm btn-secondary" onclick="logout()"
+          style="margin-left:8px; border-radius:50%; width:32px; height:32px; padding:0; display:flex; align-items:center; justify-content:center;"
+          title="Çıkış Yap"><i class="fa-solid fa-sign-out-alt"></i></button>
+      </div>
+    </header>
+
+    <!-- PROFILE PAGE -->
+    <div id="profilePage" class="profile-wrapper" style="display: none;">
+      <div class="profile-top-bar">
+        <div>
+          <h2 style="color: var(--text-primary); font-size: 1.8rem; font-weight: 800; margin: 0;">Kişisel Profil &
+            İzleme Geçmişi</h2>
+          <p style="color: var(--text-tertiary); font-size: 0.88rem; margin: 4px 0 0 0;">Arşivlediğin yapımlar, izleme
+            durumları, tarihler ve yazdığın tüm yorumlar</p>
+        </div>
+        <button class="btn btn-secondary" onclick="closeProfilePage()">
+          <i class="fa-solid fa-arrow-left"></i> Arşive Dön
+        </button>
+      </div>
+
+      <!-- Profile Banner -->
+      <div class="profile-banner-card">
+        <img id="profilePageAvatar" src="" alt="Avatar" class="profile-avatar-large">
+        <div class="profile-identity">
+          <h1 id="profilePageUsername" class="profile-username-heading">Kullanıcı</h1>
+          <div class="profile-badges-row">
+            <span class="profile-pill-badge" id="profilePageJoined">
+              <i class="fa-solid fa-calendar-days"></i> Kayıt: ...
+            </span>
+            <span class="profile-pill-badge" id="profilePageTotalBadge">
+              <i class="fa-solid fa-clapperboard"></i> 0 Yapım Kayıtlı
+            </span>
+            <span class="profile-pill-badge" id="profilePageAvgRatingBadge"
+              style="color: var(--accent-color); border-color: rgba(234, 179, 8, 0.3);">
+              <i class="fa-solid fa-star"></i> Ort. Puanın: 0
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Stats Bar (6 items) -->
+      <div class="profile-stats-grid">
+        <div class="profile-stat-box">
+          <div class="profile-stat-val" id="profilePageStatMovies">0</div>
+          <div class="profile-stat-lbl"><i class="fa-solid fa-film"></i> Film Arşivi</div>
+        </div>
+        <div class="profile-stat-box">
+          <div class="profile-stat-val" id="profilePageStatSeries">0</div>
+          <div class="profile-stat-lbl"><i class="fa-solid fa-tv"></i> Dizi Arşivi</div>
+        </div>
+        <div class="profile-stat-box">
+          <div class="profile-stat-val" style="color: var(--info-color);" id="profilePageStatWatching">0</div>
+          <div class="profile-stat-lbl"><i class="fa-solid fa-eye"></i> İzleniyor (Aktif)</div>
+        </div>
+        <div class="profile-stat-box">
+          <div class="profile-stat-val" style="color: var(--success-color);" id="profilePageStatWatchedItems">0</div>
+          <div class="profile-stat-lbl"><i class="fa-solid fa-circle-check"></i> Bitirilen İçerik</div>
+        </div>
+        <div class="profile-stat-box">
+          <div class="profile-stat-val" style="color: #818cf8;" id="profilePageStatWatchedEpisodes">0</div>
+          <div class="profile-stat-lbl"><i class="fa-solid fa-list-ol"></i> İzlenen Bölüm</div>
+        </div>
+        <div class="profile-stat-box">
+          <div class="profile-stat-val" style="color: var(--accent-color);" id="profilePageStatReviews">0</div>
+          <div class="profile-stat-lbl"><i class="fa-solid fa-comment-dots"></i> Yorum & Not</div>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <div class="profile-tabs-nav" id="profileTabsNav">
+        <button class="profile-tab-btn active" data-tab="overview" onclick="switchProfileTab('overview')">
+          <i class="fa-solid fa-chart-pie"></i> Genel Bakış & Aktivite
+        </button>
+        <button class="profile-tab-btn" data-tab="watching" onclick="switchProfileTab('watching')">
+          <i class="fa-solid fa-play"></i> Şu An İzlenenler <span class="profile-tab-badge"
+            id="profileTabCountWatching">0</span>
+        </button>
+        <button class="profile-tab-btn" data-tab="watched" onclick="switchProfileTab('watched')">
+          <i class="fa-solid fa-circle-check"></i> Tamamlananlar <span class="profile-tab-badge"
+            id="profileTabCountWatched">0</span>
+        </button>
+        <button class="profile-tab-btn" data-tab="reviews" onclick="switchProfileTab('reviews')">
+          <i class="fa-solid fa-comments"></i> Yorumlarım & Notlarım <span class="profile-tab-badge"
+            id="profileTabCountReviews">0</span>
+        </button>
+        <button class="profile-tab-btn" data-tab="watchlist" onclick="switchProfileTab('watchlist')">
+          <i class="fa-solid fa-bookmark"></i> İzlenecekler <span class="profile-tab-badge"
+            id="profileTabCountPlan">0</span>
+        </button>
+        <button class="profile-tab-btn" data-tab="favorites" onclick="switchProfileTab('favorites')">
+          <i class="fa-solid fa-heart"></i> Favorilerim <span class="profile-tab-badge" id="profileTabCountFav">0</span>
+        </button>
+        <button class="profile-tab-btn" data-tab="settings" onclick="switchProfileTab('settings')">
+          <i class="fa-solid fa-gear"></i> Ayarlar
+        </button>
+      </div>
+
+      <!-- Tab Panes -->
+      <!-- 1. OVERVIEW -->
+      <div class="profile-tab-pane active" id="pane_overview">
+        <div style="margin-bottom: 28px;">
+          <h3
+            style="color:var(--text-primary); margin-bottom: 14px; font-size:1.15rem; display:flex; align-items:center; gap:8px;">
+            <i class="fa-solid fa-clock-rotate-left" style="color:var(--accent-color)"></i> Son İzleme & Düzenleme
+            Aktiviteleri
+          </h3>
+          <div id="profileOverviewRecentActivity" class="profile-media-grid"></div>
+        </div>
+
+        <div>
+          <h3
+            style="color:var(--text-primary); margin-bottom: 14px; font-size:1.15rem; display:flex; align-items:center; gap:8px;">
+            <i class="fa-solid fa-quote-left" style="color:var(--accent-color)"></i> Son Eklenen Yorumlar & Notlar
+          </h3>
+          <div id="profileOverviewRecentReviews"></div>
+        </div>
+      </div>
+
+      <!-- 2. WATCHING -->
+      <div class="profile-tab-pane" id="pane_watching">
+        <div class="profile-controls-bar">
+          <input type="text" class="profile-search-input" id="profileWatchingSearch" placeholder="İzlenenlerde ara..."
+            oninput="filterProfileWatching()">
+          <div class="profile-filter-chips">
+            <button class="profile-chip-btn active" id="chip_watching_all"
+              onclick="setProfileWatchingFilter('all', this)">Tümü</button>
+            <button class="profile-chip-btn" id="chip_watching_series"
+              onclick="setProfileWatchingFilter('series', this)">Sadece Diziler</button>
+            <button class="profile-chip-btn" id="chip_watching_movie"
+              onclick="setProfileWatchingFilter('movie', this)">Sadece Filmler</button>
+          </div>
+        </div>
+        <div id="profileWatchingList" class="profile-media-grid"></div>
+      </div>
+
+      <!-- 3. WATCHED (Completed) -->
+      <div class="profile-tab-pane" id="pane_watched">
+        <div class="profile-controls-bar">
+          <input type="text" class="profile-search-input" id="profileWatchedSearch" placeholder="Tamamlananlarda ara..."
+            oninput="filterProfileWatched()">
+          <div class="profile-filter-chips">
+            <button class="profile-chip-btn active" id="chip_watched_all"
+              onclick="setProfileWatchedFilter('all', this)">Tümü</button>
+            <button class="profile-chip-btn" id="chip_watched_movie"
+              onclick="setProfileWatchedFilter('movie', this)">Filmler</button>
+            <button class="profile-chip-btn" id="chip_watched_series"
+              onclick="setProfileWatchedFilter('series', this)">Diziler</button>
+          </div>
+        </div>
+        <div id="profileWatchedList" class="profile-media-grid"></div>
+      </div>
+
+      <!-- 4. REVIEWS & NOTES -->
+      <div class="profile-tab-pane" id="pane_reviews">
+        <div class="profile-controls-bar">
+          <input type="text" class="profile-search-input" id="profileReviewsSearch"
+            placeholder="Yorumlarda ve notlarda ara..." oninput="filterProfileReviews()">
+          <div class="profile-filter-chips">
+            <button class="profile-chip-btn active" id="chip_reviews_all"
+              onclick="setProfileReviewsFilter('all', this)">Tüm Yorumlar</button>
+            <button class="profile-chip-btn" id="chip_reviews_media"
+              onclick="setProfileReviewsFilter('media', this)">Film/Dizi Notları</button>
+            <button class="profile-chip-btn" id="chip_reviews_episodes"
+              onclick="setProfileReviewsFilter('episodes', this)">Dizi Bölüm Yorumları</button>
+          </div>
+        </div>
+        <div id="profileReviewsList"></div>
+      </div>
+
+      <!-- 5. WATCHLIST (Plan to watch) -->
+      <div class="profile-tab-pane" id="pane_watchlist">
+        <div class="profile-controls-bar">
+          <input type="text" class="profile-search-input" id="profileWatchlistSearch"
+            placeholder="İzleneceklerde ara..." oninput="filterProfileWatchlist()">
+          <div class="profile-filter-chips">
+            <button class="profile-chip-btn active" id="chip_watchlist_all"
+              onclick="setProfileWatchlistFilter('all', this)">Tümü</button>
+            <button class="profile-chip-btn" id="chip_watchlist_movie"
+              onclick="setProfileWatchlistFilter('movie', this)">Filmler</button>
+            <button class="profile-chip-btn" id="chip_watchlist_series"
+              onclick="setProfileWatchlistFilter('series', this)">Diziler</button>
+          </div>
+        </div>
+        <div id="profileWatchlistList" class="profile-media-grid"></div>
+      </div>
+
+      <!-- 6. FAVORITES -->
+      <div class="profile-tab-pane" id="pane_favorites">
+        <div id="profileFavoritesList" class="profile-media-grid"></div>
+      </div>
+
+      <!-- 7. SETTINGS -->
+      <div class="profile-tab-pane" id="pane_settings">
+        <div
+          style="background: var(--bg-surface); border-radius: var(--radius-lg); padding: 30px; border: 1px solid var(--border-color); max-width: 600px;">
+          <h3 style="color: var(--text-primary); margin-top: 0; margin-bottom: 20px; font-size: 1.3rem;">Profili &
+            Hesabı Düzenle</h3>
+          <div class="form-group">
+            <label class="form-label">Profil Fotoğrafı URL (Avatar)</label>
+            <input type="text" id="pageEditProfileAvatar" class="form-input" placeholder="https://...">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Yeni Şifre (Değiştirmek istemiyorsanız boş bırakın)</label>
+            <input type="password" id="pageEditProfilePassword" class="form-input" placeholder="Yeni şifreniz">
+          </div>
+          <button class="btn btn-primary" onclick="saveProfilePageEdit()"><i class="fa-solid fa-save"></i>
+            Değişiklikleri Kaydet</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="stats-bar" id="statsBar">
+      <div class="stat-card">
+        <span class="stat-label">Toplam İçerik</span>
+        <span class="stat-value" id="statTotal">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Filmler</span>
+        <span class="stat-value" id="statMovies">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Diziler</span>
+        <span class="stat-value" id="statSeries">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">İzlenenler</span>
+        <span class="stat-value" id="statWatched">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Ort. Puan</span>
+        <span class="stat-value" id="statAvgRating">0.0</span>
+      </div>
+    </section>
+
+    <section class="controls-section">
+      <div class="filter-tabs">
+        <button class="tab-btn active" data-type="all">Tümü</button>
+        <button class="tab-btn" data-type="movie">Filmler</button>
+        <button class="tab-btn" data-type="series">Diziler</button>
+        <button class="tab-btn" data-filter="favorites">Favoriler</button>
+        <button class="tab-btn" data-status="plan_to_watch">İzlenecekler</button>
+      </div>
+
+      <div class="filter-selectors">
+        <div class="custom-select-wrap">
+          <select id="genreSelect">
+            <option value="all">Tüm Türler</option>
+          </select>
+        </div>
+
+        <div class="custom-select-wrap">
+          <select id="statusSelect">
+            <option value="all">Tüm Durumlar</option>
+            <option value="watched">İzlendi</option>
+            <option value="watching">İzleniyor</option>
+            <option value="plan_to_watch">İzlenecek</option>
+            <option value="dropped">Bırakıldı</option>
+          </select>
+        </div>
+
+        <div class="custom-select-wrap">
+          <select id="sortSelect">
+            <option value="date_desc">En Son Eklenenler</option>
+            <option value="rating_desc">Kişisel Puan (Yüksekten Düşüğe)</option>
+            <option value="imdb_desc">IMDb Puanı (Yüksekten Düşüğe)</option>
+            <option value="year_desc">Yıl (Yeni - Eski)</option>
+            <option value="year_asc">Yıl (Eski - Yeni)</option>
+            <option value="title_asc">İsim (A - Z)</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <div class="content-header">
+      <h2 id="sectionTitle">Tüm Arşiv</h2>
+      <span class="count-badge" id="resultsCount">0 içerik bulundu</span>
+    </div>
+
+    <main class="media-grid" id="mediaGrid"></main>
+
+    <div class="empty-state" id="emptyState" style="display: none;">
+      <div class="empty-icon"><i class="fa-solid fa-film"></i></div>
+      <h3>Kayıt Bulunamadı</h3>
+      <p>Aradığınız kriterlere uygun içerik yok veya henüz hiçbir şey eklemediniz.</p>
+      <div class="empty-actions">
+        <button id="emptyAddBtn" class="btn btn-primary">Yeni Ekle</button>
+        <button id="emptySeedBtn" class="btn btn-secondary">Örnek Veri Yükle</button>
+      </div>
+    </div>
+
+  </div> <!-- End .app-container -->
+
+  <!-- Modal: Add / Edit Media -->
+  <div class="modal-overlay" id="mediaModal">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <h3 id="modalTitle">Yeni Ekle</h3>
+        </div>
+        <button class="modal-close-btn" id="closeModalBtn" title="Kapat">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <form id="mediaForm" class="modal-form">
+        <input type="hidden" id="editMediaId">
+        <input type="hidden" id="inputImdbId">
+
+        <div class="autofill-section" id="autofillSection">
+          <label class="form-label">Otomatik Veri Çek (IMDb / OMDB)</label>
+          <div class="autofill-input-group">
+            <input type="text" id="omdbSearchInput" class="form-input"
+              placeholder="Film veya Dizi adını girin (Örn: Inception)">
+            <button type="button" id="omdbSearchBtn" class="btn btn-secondary">
+              <i class="fa-solid fa-magnifying-glass"></i> Ara
+            </button>
+          </div>
+          <div id="omdbResults" class="autofill-results"></div>
+          <p class="autofill-help">Bilgileri dışarıdan çekerek formu otomatik doldurabilirsiniz.</p>
+        </div>
+        <div class="form-section-divider" id="officialDataDivider">Resmi İçerik Bilgileri</div>
+
+        <div class="form-group">
+          <label class="form-label">Tür</label>
+          <div class="type-toggle-group">
+            <label class="type-radio-btn active" id="typeRadioMovie">
+              <input type="radio" name="mediaType" value="movie" checked> Film
+            </label>
+            <label class="type-radio-btn" id="typeRadioSeries">
+              <input type="radio" name="mediaType" value="series"> Dizi
+            </label>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="inputTitle" class="form-label">Başlık <span class="req">*</span></label>
+            <input type="text" id="inputTitle" class="form-input" required>
+          </div>
+          <div class="form-group">
+            <label for="inputOriginalTitle" class="form-label">Orijinal Başlık</label>
+            <input type="text" id="inputOriginalTitle" class="form-input">
+          </div>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="inputYear" class="form-label">Yıl</label>
+            <input type="number" id="inputYear" class="form-input" min="1888" max="2100">
+          </div>
+          <div class="form-group">
+            <label for="inputImdb" class="form-label">IMDb Puanı</label>
+            <input type="number" id="inputImdb" class="form-input" step="0.1" min="0" max="10">
+          </div>
+          <div class="form-group">
+            <label for="inputGenre" class="form-label">Türler (Virgülle ayrılmış)</label>
+            <input type="text" id="inputGenre" class="form-input">
+          </div>
+        </div>
+
+        <div class="form-grid-2 series-fields" id="seriesFields" style="display: none;">
+          <div class="form-group">
+            <label for="inputSeasons" class="form-label">Sezon Sayısı</label>
+            <input type="number" id="inputSeasons" class="form-input" value="1" min="1">
+          </div>
+          <div class="form-group">
+            <label for="inputEpisodes" class="form-label">Toplam Bölüm</label>
+            <input type="number" id="inputEpisodes" class="form-input" value="1" min="1">
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="inputDirector" class="form-label">Yönetmen</label>
+            <input type="text" id="inputDirector" class="form-input">
+          </div>
+          <div class="form-group">
+            <label for="inputCast" class="form-label">Oyuncular (Virgülle ayrılmış)</label>
+            <input type="text" id="inputCast" class="form-input">
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="inputPoster" class="form-label">Afiş URL</label>
+            <input type="url" id="inputPoster" class="form-input">
+          </div>
+          <div class="form-group">
+            <label for="inputTrailer" class="form-label">Fragman URL (YouTube)</label>
+            <input type="url" id="inputTrailer" class="form-input">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="inputSummary" class="form-label">Özet</label>
+          <textarea id="inputSummary" class="form-input form-textarea"></textarea>
+        </div>
+
+        <div class="form-section-divider personal-divider">Kişisel İzleme Alanı</div>
+
+        <div class="personal-tracking-box">
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="inputStatus" class="form-label">Durum</label>
+              <select id="inputStatus" class="form-input">
+                <option value="plan_to_watch">İzlenecek</option>
+                <option value="watching">İzleniyor</option>
+                <option value="watched">İzlendi</option>
+                <option value="dropped">Bırakıldı</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="inputPersonalRating" class="form-label">Puanım (Senin Puanın)</label>
+              <select id="inputPersonalRating" class="form-input">
+                <option value="0">Puan Verilmedi (0)</option>
+                <!-- JS will populate 1 to 10 -->
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-2 progress-fields" id="progressFields" style="display: none;">
+            <!-- Removed currentSeason/currentEpisode in favor of individual episode tracking -->
+          </div>
+
+          <div id="editEpisodeSection" style="display: none; margin-bottom: 20px;">
+            <!-- JS will populate this with TVMaze episode editor -->
+          </div>
+
+          <div class="form-group">
+            <label for="inputNotes" class="form-label">Kişisel Notlar</label>
+            <textarea id="inputNotes" class="form-input form-textarea" style="min-height: 60px;"></textarea>
+          </div>
+
+          <div class="form-checkbox-wrap" style="margin: 0;">
+            <label class="checkbox-custom">
+              <input type="checkbox" id="inputFavorite">
+              <span class="checkmark"><i class="fa-solid fa-check"></i></span>
+              <span class="checkbox-label">Favorilere Ekle (Kalp)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer" id="mediaModalFooter">
+          <button type="button" class="btn btn-secondary" id="cancelModalBtn">İptal</button>
+          <button type="button" class="btn btn-secondary" id="seriesEpisodesBtn"
+            style="display: none; background-color: rgba(99, 102, 241, 0.15); border-color: rgba(99, 102, 241, 0.4); color: #818cf8;">
+            <i class="fa-solid fa-list-check"></i> Bölüm & Sezonları Aç
+          </button>
+          <button type="submit" class="btn btn-primary" id="saveMediaBtn">Kaydet</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Media Detail View -->
+  <div class="modal-overlay" id="detailModal">
+    <div class="modal-container detail-container">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <h3 id="detailHeaderTitle">Detaylar</h3>
+        </div>
+        <button class="modal-close-btn" id="closeDetailModalBtn" title="Kapat">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="detail-body" id="detailBody"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Series Episode Tracker & Reviews -->
+  <div class="modal-overlay" id="episodeTrackerModal">
+    <div class="modal-container episode-modal-container">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <h3 id="epTrackerTitle">Dizi Bölüm Takibi</h3>
+          <p id="epTrackerSubtitle" class="ep-tracker-sub"></p>
+        </div>
+        <button class="modal-close-btn" id="closeEpTrackerModalBtn" title="Kapat">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="ep-tracker-body" id="epTrackerBody">
+        <!-- Dynamically populated seasons & episodes -->
+      </div>
+    </div>
+  </div>
+
+
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="js/app.js?v=7"></script>
+</body>
+
+</html>
