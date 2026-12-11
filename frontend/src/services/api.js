@@ -105,6 +105,10 @@ export const mediaAPI = {
     const res = await apiClient.get('/media/discover', { params });
     return res.data;
   },
+  getHero: async (mode = 'all') => {
+    const res = await apiClient.get('/media/hero', { params: { mode } });
+    return res.data;
+  },
   getSimilar: async (params = {}) => {
     const res = await apiClient.get('/media/similar', { params });
     return res.data;

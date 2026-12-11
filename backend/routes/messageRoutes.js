@@ -247,9 +247,10 @@ router.post('/recommendation/add-to-archive', async (req, res) => {
       existing = await Media.findOne({ user: currentId, imdbId: mediaRecommendation.imdbId });
     }
     if (!existing) {
+      const escapedTitle = mediaRecommendation.title.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       existing = await Media.findOne({
         user: currentId,
-        title: new RegExp(`^${mediaRecommendation.title.trim()}$`, 'i'),
+        title: new RegExp(`^${escapedTitle}$`, 'i'),
       });
     }
 
@@ -275,6 +276,7 @@ router.post('/recommendation/add-to-archive', async (req, res) => {
       imdbRating: Number(mediaRecommendation.imdbRating) || 0,
       personalRating: 0,
       posterUrl: mediaRecommendation.posterUrl || '',
+      backdropUrl: mediaRecommendation.backdropUrl || '',
       trailerUrl: mediaRecommendation.trailerUrl || '',
       summary: mediaRecommendation.summary || '',
       status: 'plan_to_watch',
@@ -285,6 +287,7 @@ router.post('/recommendation/add-to-archive', async (req, res) => {
       favorite: false,
       personalNotes: mediaRecommendation.note ? `Tavsiye notu: ${mediaRecommendation.note}` : '',
       imdbId: mediaRecommendation.imdbId || '',
+      isExternalData: Boolean(mediaRecommendation.isExternalData || mediaRecommendation.imdbId),
     });
 
     const saved = await newMedia.save();

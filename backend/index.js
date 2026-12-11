@@ -4,6 +4,27 @@ const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
 
+// Load backend/.env automatically (zero-dependency, works from any working directory)
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  try {
+    const rawEnv = fs.readFileSync(envPath, 'utf8');
+    rawEnv.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) return;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx === -1) return;
+      const key = trimmed.slice(0, eqIdx).trim();
+      const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    });
+  } catch (envErr) {
+    // Non-blocking
+  }
+}
+
 const mediaRoutes = require('./routes/mediaRoutes');
 const authRoutes = require('./routes/authRoutes');
 const messageRoutes = require('./routes/messageRoutes');
@@ -55,6 +76,18 @@ async function startServer() {
     console.log(`⏳ MongoDB bağlantısı kuruluyor (${MONGO_URI})...`);
     await mongoose.connect(MONGO_URI);
     console.log('✅ MongoDB veritabanına başarıyla bağlanıldı.');
+
+    // Non-blocking background artwork repair for missing/broken local posters & backdrops (e.g. Succession)
+    if (typeof mediaRoutes.repairBrokenMediaArtworkInDb === 'function') {
+      mediaRoutes
+        .repairBrokenMediaArtworkInDb({ limit: 40, verifyRemote: true })
+        .then((repaired) => {
+          if (repaired.length > 0) {
+            console.log(`🖼️ ${repaired.length} yapımın eksik/kırık görseli TMDB üzerinden kalıcı olarak onarıldı.`);
+          }
+        })
+        .catch(() => {});
+    }
 
     // Auto seed demo community users if fewer than 2 users exist
     try {

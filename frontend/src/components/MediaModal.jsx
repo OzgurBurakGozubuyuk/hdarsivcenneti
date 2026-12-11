@@ -1,5 +1,24 @@
 import React, { useState, useEffect } from 'react';
+import {
+  Search,
+  SlidersHorizontal,
+  Bookmark,
+  Play,
+  CheckCircle2,
+  Heart,
+  Star,
+  Film,
+  Tv,
+  X,
+  RotateCcw,
+  Pin,
+  Loader2,
+  Check,
+  AlertCircle,
+  ExternalLink,
+} from 'lucide-react';
 import { mediaAPI } from '../services/api';
+import FilmRobotPanel from './FilmRobotPanel';
 
 const MOOD_TAG_PRESETS = [
   'Kafamı Yaktı',
@@ -28,9 +47,14 @@ const MediaModal = ({
   editItem,
   onOpenEpisodeTracker,
   showToast,
+  archiveItems = [],
+  isInArchive,
+  onOpenDetail,
+  onQuickAdd,
 }) => {
   const isEdit = !!editItem;
   const [editModalTab, setEditModalTab] = useState('community'); // 'community' | 'notebook'
+  const [addModeTab, setAddModeTab] = useState('search'); // 'search' | 'robot'
 
   const [formData, setFormData] = useState({
     type: 'movie',
@@ -65,7 +89,9 @@ const MediaModal = ({
   const [omdbQuery, setOmdbQuery] = useState('');
   const [omdbResults, setOmdbResults] = useState([]);
   const [isSearchingOmdb, setIsSearchingOmdb] = useState(false);
+  const [selectingResultId, setSelectingResultId] = useState('');
   const [searchMessage, setSearchMessage] = useState('');
+  const [hoverRating, setHoverRating] = useState(0);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -141,8 +167,11 @@ const MediaModal = ({
     }
     setOmdbQuery('');
     setOmdbResults([]);
+    setSelectingResultId('');
     setSearchMessage('');
+    setHoverRating(0);
     setEditModalTab('community');
+    setAddModeTab('search');
   }, [editItem, isOpen]);
 
   const toggleMoodTag = (tag) => {
@@ -173,70 +202,132 @@ const MediaModal = ({
         setOmdbResults(list);
       } else {
         setOmdbResults([]);
-        // Don't block the user: pre-fill the title so they can continue manually
-        setFormData((prev) => ({ ...prev, title: prev.title || q }));
         setSearchMessage(
-          `"${q}" için otomatik sonuç bulunamadı. Başlık forma yazıldı; diğer bilgileri elle doldurup kaydedebilirsiniz.`
+          `"${q}" için sonuç bulunamadı. Farklı bir yazımla veya orijinal adıyla tekrar aramayı dene.`
         );
       }
     } catch (err) {
       setOmdbResults([]);
-      setFormData((prev) => ({ ...prev, title: prev.title || q }));
-      setSearchMessage('Harici veri servisine ulaşılamadı. Bilgileri elle girerek kaydedebilirsiniz.');
+      setSearchMessage('Harici veri servisine ulaşılamadı. Lütfen biraz sonra tekrar dene.');
     } finally {
       setIsSearchingOmdb(false);
     }
   };
 
   const handleSelectOmdbResult = async (resItem) => {
+    setSelectingResultId(resItem.imdbId || resItem.title);
     try {
       const detail = await mediaAPI.getExternalDetail(resItem.imdbId);
       const m = detail.media || detail.data;
       if (detail.success && m) {
         setFormData((prev) => ({
           ...prev,
-          type: m.type || prev.type,
-          title: m.title || prev.title,
-          originalTitle: m.originalTitle || prev.originalTitle,
-          year: m.year || prev.year,
-          imdbRating: m.imdbRating || prev.imdbRating,
-          genre: Array.isArray(m.genre) ? m.genre.join(', ') : (m.genre || prev.genre),
-          director: m.director || prev.director,
-          cast: Array.isArray(m.cast) ? m.cast.join(', ') : (m.cast || prev.cast),
-          posterUrl: m.posterUrl || resItem.posterUrl || prev.posterUrl,
-          trailerUrl: m.trailerUrl || prev.trailerUrl,
-          summary: m.summary || prev.summary,
-          totalSeasons: m.seasons || m.totalSeasons || prev.totalSeasons,
-          totalEpisodes: m.episodes || m.totalEpisodes || prev.totalEpisodes,
-          imdbId: m.imdbId || resItem.imdbId,
+          type: m.type || resItem.type || 'movie',
+          title: m.title || resItem.title || '',
+          originalTitle: m.originalTitle || m.title || resItem.title || '',
+          year: m.year || parseInt(resItem.year, 10) || '',
+          imdbRating: m.imdbRating || '',
+          genre: Array.isArray(m.genre) ? m.genre.join(', ') : (m.genre || ''),
+          director: m.director || '',
+          cast: Array.isArray(m.cast) ? m.cast.join(', ') : (m.cast || ''),
+          posterUrl: m.posterUrl || resItem.posterUrl || '',
+          trailerUrl: m.trailerUrl || '',
+          summary: m.summary || '',
+          totalSeasons: m.seasons || m.totalSeasons || 1,
+          totalEpisodes: m.episodes || m.totalEpisodes || 1,
+          imdbId: m.imdbId || resItem.imdbId || '',
         }));
         setOmdbResults([]);
         setOmdbQuery('');
         setSearchMessage('');
-        showToast('Bilgiler otomatik dolduruldu!', 'success');
       } else {
-        // Fall back to the basic search result info
         setFormData((prev) => ({
           ...prev,
-          type: resItem.type || prev.type,
-          title: resItem.title || prev.title,
-          year: parseInt(resItem.year, 10) || prev.year,
-          posterUrl: resItem.posterUrl || prev.posterUrl,
-          imdbId: resItem.imdbId || prev.imdbId,
+          type: resItem.type || 'movie',
+          title: resItem.title || '',
+          originalTitle: resItem.title || '',
+          year: parseInt(resItem.year, 10) || '',
+          posterUrl: resItem.posterUrl || '',
+          imdbId: resItem.imdbId || '',
         }));
         setOmdbResults([]);
-        showToast('Detay bulunamadı, temel bilgiler dolduruldu.', 'info');
+        setOmdbQuery('');
+        setSearchMessage('');
       }
     } catch (err) {
       showToast('Detaylar çekilirken hata oluştu.', 'error');
+    } finally {
+      setSelectingResultId('');
     }
+  };
+
+  const handleClearSelection = () => {
+    setFormData((prev) => ({
+      ...prev,
+      type: 'movie',
+      title: '',
+      originalTitle: '',
+      year: '',
+      imdbRating: '',
+      genre: '',
+      director: '',
+      cast: '',
+      posterUrl: '',
+      trailerUrl: '',
+      summary: '',
+      totalSeasons: 1,
+      totalEpisodes: 1,
+      imdbId: '',
+    }));
+    setOmdbQuery('');
+    setOmdbResults([]);
+    setSearchMessage('');
+  };
+
+  const normalizeTitle = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/\([^)]*\)/g, '')
+      .replace(/[^a-z0-9ğüşıöç]+/gi, ' ')
+      .trim();
+
+  const findArchiveMatch = (candidate) => {
+    if (!candidate || !Array.isArray(archiveItems) || archiveItems.length === 0) return null;
+    const cImdb = String(candidate.imdbId || '').trim();
+    const cTitle = normalizeTitle(candidate.title);
+    const cOrig = normalizeTitle(candidate.originalTitle);
+    const cYear = candidate.year ? parseInt(String(candidate.year).slice(0, 4), 10) : null;
+
+    return (
+      archiveItems.find((m) => {
+        if (cImdb && m.imdbId && m.imdbId === cImdb) return true;
+        const mTitle = normalizeTitle(m.title);
+        const mOrig = normalizeTitle(m.originalTitle);
+        const titleMatched =
+          (cTitle && (mTitle === cTitle || mOrig === cTitle)) ||
+          (cOrig && (mTitle === cOrig || mOrig === cOrig));
+        if (!titleMatched) return false;
+        if (cYear && m.year) {
+          return Math.abs(Number(m.year) - cYear) <= 1;
+        }
+        return true;
+      }) || null
+    );
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!formData.title.trim()) {
-      showToast('Başlık alanı zorunludur.', 'error');
+      showToast('Lütfen önce eklemek istediğin film veya diziyi ara ve seç.', 'error');
       return;
+    }
+
+    if (!isEdit) {
+      const existingDup = findArchiveMatch(formData);
+      if (existingDup) {
+        showToast('Bu yapım zaten listenizde mevcut.', 'info');
+        return;
+      }
     }
 
     const isWatchingSeries = formData.type === 'series' && formData.status === 'watching';
@@ -248,11 +339,14 @@ const MediaModal = ({
       return;
     }
 
+    const effectiveRating =
+      formData.status === 'plan_to_watch' ? 0 : parseFloat(formData.personalRating) || 0;
+
     const payload = {
       ...formData,
       year: formData.year ? parseInt(formData.year, 10) : undefined,
       imdbRating: formData.imdbRating ? parseFloat(formData.imdbRating) : undefined,
-      personalRating: parseFloat(formData.personalRating) || 0,
+      personalRating: effectiveRating,
       totalSeasons: formData.type === 'series' ? parseInt(formData.totalSeasons, 10) || 1 : undefined,
       totalEpisodes: formData.type === 'series' ? parseInt(formData.totalEpisodes, 10) || 1 : undefined,
       seasons: formData.type === 'series' ? parseInt(formData.totalSeasons, 10) || 1 : undefined,
@@ -288,9 +382,20 @@ const MediaModal = ({
   const editRatingHistory = Array.isArray(editItem?.ratingHistory) ? editItem.ratingHistory : [];
   const notesTimestamp = editItem?.notesUpdatedAt || (editItem?.personalNotes ? editItem?.updatedAt : null);
 
+  const isRobotActive = !isEdit && addModeTab === 'robot';
+  const hasSelectedTitle = Boolean(formData.title && formData.title.trim());
+  const selectedArchiveMatch = !isEdit && hasSelectedTitle ? findArchiveMatch(formData) : null;
+  const selectedGenres = formData.genre
+    ? String(formData.genre).split(',').map((g) => g.trim()).filter(Boolean).slice(0, 3)
+    : [];
+  const activeRatingVal = hoverRating || Number(formData.personalRating) || 0;
+
   return (
     <div className="modal-overlay active" onClick={onClose}>
-      <div className="modal-container" onClick={(e) => e.stopPropagation()}>
+      <div
+        className={`modal-container ${isRobotActive ? 'is-robot-mode' : 'is-compact-cinema-modal'}`}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <div className="modal-title-wrap">
             <h3>{isEdit ? `Değerlendirme & Notlar: ${editItem.title}` : 'Yeni İçerik Ekle'}</h3>
@@ -300,6 +405,42 @@ const MediaModal = ({
           </button>
         </div>
 
+        {/* 2-Tab Switcher in Add Mode: [ İsimle Ara / Ekle ] | [ Film Robotu ] */}
+        {!isEdit && (
+          <div className="add-modal-mode-tabs" role="tablist" aria-label="İçerik ekleme modu">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={addModeTab === 'search'}
+              className={`add-mode-tab-btn ${addModeTab === 'search' ? 'active' : ''}`}
+              onClick={() => setAddModeTab('search')}
+            >
+              <Search size={14} strokeWidth={1.85} />
+              <span>İsimle Ara / Ekle</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={addModeTab === 'robot'}
+              className={`add-mode-tab-btn ${addModeTab === 'robot' ? 'active' : ''}`}
+              onClick={() => setAddModeTab('robot')}
+            >
+              <SlidersHorizontal size={14} strokeWidth={1.85} />
+              <span>Film Robotu</span>
+            </button>
+          </div>
+        )}
+
+        {isRobotActive ? (
+          <div className="robot-modal-body">
+            <FilmRobotPanel
+              isInArchive={isInArchive}
+              onQuickAdd={onQuickAdd}
+              onOpenDetail={onOpenDetail}
+              onCloseModal={onClose}
+            />
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="modal-form">
           {isEdit ? (
             /* FOCUSED EDIT SUMMARY STRIP (No bloated locked metadata form!) */
@@ -322,401 +463,435 @@ const MediaModal = ({
               </div>
             </div>
           ) : (
-            <>
-              {/* Harici Arama Bölümü - Sadece ekleme modunda gösterilir */}
-              <div className="autofill-section">
-              <label className="form-label">Otomatik Veri Çek (IMDb / OMDB)</label>
-              <div className="autofill-input-group">
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Film veya Dizi adını girin (Örn: Inception)"
-                  value={omdbQuery}
-                  onChange={(e) => setOmdbQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSearchOmdb();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={handleSearchOmdb}
-                  disabled={isSearchingOmdb}
-                >
-                  <i className={`fa-solid ${isSearchingOmdb ? 'fa-spinner fa-spin' : 'fa-magnifying-glass'}`}></i> Ara
-                </button>
-              </div>
+            <div className="api-add-flow-section">
+              {/* API Arama Çubuğu (Seçili yapım yokken veya yeni arama yaparken) */}
+              {!hasSelectedTitle ? (
+                <>
+                  <div className="autofill-section is-modern">
+                    <label className="form-label">Film veya Dizi Ara</label>
+                    <div className="autofill-input-group">
+                      <input
+                        type="text"
+                        className="form-input modern-search-input"
+                        placeholder="Eklemek istediğin film veya dizinin adını yaz (Örn: Interstellar, Dark)..."
+                        value={omdbQuery}
+                        onChange={(e) => setOmdbQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSearchOmdb();
+                          }
+                        }}
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        className="cinema-search-btn"
+                        onClick={handleSearchOmdb}
+                        disabled={isSearchingOmdb}
+                      >
+                        {isSearchingOmdb ? (
+                          <Loader2 size={15} className="trailer-spin-icon" />
+                        ) : (
+                          <Search size={15} />
+                        )}
+                        <span>Ara</span>
+                      </button>
+                    </div>
 
-              {omdbResults.length > 0 && (
-                <div className="autofill-results">
-                  {omdbResults.map((r, i) => (
-                    <div
-                      key={i}
-                      className="autofill-result-item"
-                      onClick={() => handleSelectOmdbResult(r)}
-                      title="Seç ve formu doldur"
-                    >
-                      {r.posterUrl ? (
-                        <img src={r.posterUrl} alt={r.title} className="autofill-result-poster" />
-                      ) : (
-                        <div className="autofill-result-poster" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          <i className="fa-solid fa-film"></i>
+                    {omdbResults.length > 0 && (
+                      <div className="autofill-results">
+                        {omdbResults.map((r, i) => {
+                          const isSelecting = selectingResultId === (r.imdbId || r.title);
+                          const existingMatch = findArchiveMatch(r);
+                          const savedLabel =
+                            existingMatch?.status === 'plan_to_watch' ? 'Listende' : 'Arşivde';
+                          return (
+                            <div
+                              key={r.imdbId || i}
+                              className={`autofill-result-item ${isSelecting ? 'is-loading' : ''} ${
+                                existingMatch ? 'is-already-saved' : ''
+                              }`}
+                              onClick={() => {
+                                if (existingMatch) {
+                                  showToast(`"${existingMatch.title}" zaten ${savedLabel.toLowerCase()} bulunuyor.`, 'info');
+                                  return;
+                                }
+                                if (!selectingResultId) handleSelectOmdbResult(r);
+                              }}
+                              title={existingMatch ? `Bu yapım zaten ${savedLabel.toLowerCase()}` : 'Bu yapımı seç'}
+                            >
+                              {r.posterUrl ? (
+                                <img src={r.posterUrl} alt={r.title} className="autofill-result-poster" />
+                              ) : (
+                                <div className="autofill-result-poster is-fallback">
+                                  {r.type === 'series' ? <Tv size={16} /> : <Film size={16} />}
+                                </div>
+                              )}
+                              <div className="autofill-result-info">
+                                <span className="autofill-result-title">{r.title}</span>
+                                <span className="autofill-result-meta mono">
+                                  {r.year || '—'} · {r.type === 'series' ? 'Dizi' : 'Film'}
+                                </span>
+                              </div>
+                              {existingMatch ? (
+                                <span className="autofill-saved-pill">
+                                  <Check size={12} strokeWidth={2.4} /> {savedLabel}
+                                </span>
+                              ) : (
+                                isSelecting && (
+                                  <Loader2 size={15} className="trailer-spin-icon" style={{ color: '#F97316' }} />
+                                )
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {searchMessage && (
+                      <div className="autofill-notice">
+                        <span>{searchMessage}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {omdbResults.length === 0 && (
+                    <div className="add-empty-guidance">
+                      <div className="add-guidance-icon">
+                        <Film size={22} strokeWidth={1.6} />
+                      </div>
+                      <p>Önce yukarıdan eklemek istediğin film veya diziyi ara ve seç.</p>
+                      <span>Afiş, yönetmen, tür ve IMDb bilgileri otomatik olarak eklenecek.</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                {/* SEÇİLİ YAPIM KARTI (Kompakt & Şık Önizleme) */}
+                <div className="selected-media-preview-card">
+                  <div className="selected-preview-poster-wrap">
+                    {formData.posterUrl ? (
+                      <img
+                        src={formData.posterUrl}
+                        alt={formData.title}
+                        className="selected-preview-poster"
+                      />
+                    ) : (
+                      <div className="selected-preview-poster-fallback">
+                        {formData.type === 'series' ? <Tv size={22} /> : <Film size={22} />}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="selected-preview-body">
+                    <div className="selected-preview-top">
+                      <div>
+                        <div className="selected-preview-meta mono">
+                          <span className="selected-type-chip">
+                            {formData.type === 'series' ? 'DİZİ' : 'FİLM'}
+                          </span>
+                          {formData.year && <span>{formData.year}</span>}
+                          {Number(formData.imdbRating) > 0 && (
+                            <span className="selected-imdb-chip">
+                              <Star size={11} fill="currentColor" strokeWidth={0} />
+                              {Number(formData.imdbRating).toFixed(1)}
+                            </span>
+                          )}
                         </div>
-                      )}
-                      <div className="autofill-result-info">
-                        <span className="autofill-result-title">{r.title}</span>
-                        <span className="autofill-result-meta">
-                          {r.year} • {r.type === 'series' ? 'Dizi' : 'Film'}
-                        </span>
+                        <h4 className="selected-preview-title">{formData.title}</h4>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="selected-change-btn"
+                        onClick={handleClearSelection}
+                        title="Başka bir yapım seç"
+                      >
+                        <RotateCcw size={13} />
+                        <span>Değiştir</span>
+                      </button>
+                    </div>
+
+                    {formData.director && (
+                      <p className="selected-preview-director">{formData.director}</p>
+                    )}
+
+                    {selectedGenres.length > 0 && (
+                      <div className="selected-preview-genres">
+                        {selectedGenres.map((g) => (
+                          <span key={g} className="selected-genre-pill">
+                            {g}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {selectedArchiveMatch && (
+                  <div className="selected-duplicate-warning">
+                    <div className="selected-dup-left">
+                      <AlertCircle size={16} strokeWidth={1.9} />
+                      <span>Bu yapım zaten arşivinde/listende bulunuyor.</span>
+                    </div>
+                    {onOpenDetail && (
+                      <button
+                        type="button"
+                        className="selected-dup-detail-btn"
+                        onClick={() => {
+                          onClose();
+                          onOpenDetail(selectedArchiveMatch);
+                        }}
+                      >
+                        <span>Detaya Git</span>
+                        <ExternalLink size={12} />
+                      </button>
+                    )}
+                  </div>
+                )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Kişisel İzleme & Puanlama Alanı — Düzenleme modunda her zaman, Ekleme modunda yapım seçilince göster */}
+          {(isEdit || hasSelectedTitle) && (
+            <>
+              {isEdit ? (
+                <div className="edit-modal-tabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={editModalTab === 'community'}
+                    className={`edit-modal-tab-btn ${editModalTab === 'community' ? 'active' : ''}`}
+                    onClick={() => setEditModalTab('community')}
+                  >
+                    <i className="fa-solid fa-earth-americas"></i> Topluluk İncelemesi
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={editModalTab === 'notebook'}
+                    className={`edit-modal-tab-btn ${editModalTab === 'notebook' ? 'active' : ''}`}
+                    onClick={() => setEditModalTab('notebook')}
+                  >
+                    <i className="fa-solid fa-lock"></i> Kişisel Defterim (Sadece Ben)
+                  </button>
+                </div>
+              ) : (
+                <div className="cinema-personal-heading">
+                  <span>Kişisel İzleme & Puanlama</span>
+                </div>
+              )}
+
+              {(!isEdit || editModalTab === 'community') && (
+                <div className="personal-tracking-box is-cinema-modern">
+                  {/* 1. DURUM SEÇİCİ (3 Segmented Pill Butonu) */}
+                  <div className="cinema-field-block">
+                    <label className="cinema-field-label">İzleme Durumu</label>
+                    <div className="cinema-status-pills" role="radiogroup" aria-label="İzleme durumu">
+                      {[
+                        { value: 'plan_to_watch', label: 'İzlenecek', Icon: Bookmark },
+                        { value: 'watching', label: 'İzliyorum', Icon: Play },
+                        { value: 'watched', label: 'İzledim', Icon: CheckCircle2 },
+                      ].map(({ value, label, Icon }) => {
+                        const active = formData.status === value;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            className={`cinema-status-pill ${active ? 'active' : ''}`}
+                            onClick={() => {
+                              if (value === 'plan_to_watch') {
+                                setHoverRating(0);
+                                setFormData({ ...formData, status: value, personalRating: 0 });
+                              } else {
+                                setFormData({ ...formData, status: value });
+                              }
+                            }}
+                          >
+                            <Icon size={15} strokeWidth={1.85} />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Dizi + İzleniyor seçiliyse kaldığın sezon & bölüm zorunlu */}
+                  {formData.type === 'series' && formData.status === 'watching' && (
+                    <div className="watching-progress-required-box">
+                      <div className="watching-req-title mono">
+                        KALDIĞIN YER * (ZORUNLU)
+                      </div>
+                      <div className="form-grid-2">
+                        <div className="form-group" style={{ marginBottom: 0 }}>
+                          <label className="form-label">Kaldığın Sezon *</label>
+                          <input
+                            type="number"
+                            min="1"
+                            max={Math.max(parseInt(formData.totalSeasons, 10) || 50, 50)}
+                            className="form-input"
+                            placeholder="Örn: 1"
+                            value={formData.currentSeason}
+                            onChange={(e) => setFormData({ ...formData, currentSeason: e.target.value })}
+                            required
+                          />
+                        </div>
+                        <div className="form-group" style={{ marginBottom: 0 }}>
+                          <label className="form-label">Kaldığın Bölüm *</label>
+                          <input
+                            type="number"
+                            min="1"
+                            max="999"
+                            className="form-input"
+                            placeholder="Örn: 4"
+                            value={formData.currentEpisode}
+                            onChange={(e) => setFormData({ ...formData, currentEpisode: e.target.value })}
+                            required
+                          />
+                        </div>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-              {searchMessage && (
-                <div className="autofill-notice">
-                  <i className="fa-solid fa-circle-info"></i>
-                  <span>{searchMessage}</span>
-                </div>
-              )}
-              <p className="autofill-help">
-                Arama isteğe bağlıdır — bulunamazsa aşağıdaki formu elle doldurup kaydedebilirsiniz.
-              </p>
-            </div>
+                  )}
 
-          <div className="form-section-divider">
-            Resmi İçerik Bilgileri
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Tür</label>
-            <div className="type-toggle-group">
-              <button
-                type="button"
-                className={`type-radio-btn ${formData.type === 'movie' ? 'active' : ''}`}
-                onClick={() => !isEdit && setFormData({ ...formData, type: 'movie' })}
-                disabled={isEdit}
-              >
-                <i className="fa-solid fa-film"></i> Film
-              </button>
-              <button
-                type="button"
-                className={`type-radio-btn ${formData.type === 'series' ? 'active' : ''}`}
-                onClick={() => !isEdit && setFormData({ ...formData, type: 'series' })}
-                disabled={isEdit}
-              >
-                <i className="fa-solid fa-tv"></i> Dizi
-              </button>
-            </div>
-          </div>
-
-          <div className="form-grid-2">
-            <div className="form-group">
-              <label className="form-label">Başlık <span className="req">*</span></label>
-              <input
-                type="text"
-                className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                readOnly={isEdit}
-                required
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Orijinal Başlık</label>
-              <input
-                type="text"
-                className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                value={formData.originalTitle}
-                onChange={(e) => setFormData({ ...formData, originalTitle: e.target.value })}
-                readOnly={isEdit}
-              />
-            </div>
-          </div>
-
-          <div className="form-grid-3">
-            <div className="form-group">
-              <label className="form-label">Yıl</label>
-              <input
-                type="number"
-                className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                value={formData.year}
-                onChange={(e) => setFormData({ ...formData, year: e.target.value })}
-                readOnly={isEdit}
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label">IMDb Puanı</label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                max="10"
-                className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                value={formData.imdbRating}
-                onChange={(e) => setFormData({ ...formData, imdbRating: e.target.value })}
-                readOnly={isEdit}
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Türler (Virgülle)</label>
-              <input
-                type="text"
-                className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                value={formData.genre}
-                onChange={(e) => setFormData({ ...formData, genre: e.target.value })}
-                readOnly={isEdit}
-              />
-            </div>
-          </div>
-
-          {formData.type === 'series' && (
-            <div className="form-grid-2">
-              <div className="form-group">
-                <label className="form-label">Sezon Sayısı</label>
-                <input
-                  type="number"
-                  min="1"
-                  className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                  value={formData.totalSeasons}
-                  onChange={(e) => setFormData({ ...formData, totalSeasons: e.target.value })}
-                  readOnly={isEdit}
-                />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Toplam Bölüm</label>
-                <input
-                  type="number"
-                  min="1"
-                  className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                  value={formData.totalEpisodes}
-                  onChange={(e) => setFormData({ ...formData, totalEpisodes: e.target.value })}
-                  readOnly={isEdit}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="form-grid-2">
-            <div className="form-group">
-              <label className="form-label">Yönetmen</label>
-              <input
-                type="text"
-                className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                value={formData.director}
-                onChange={(e) => setFormData({ ...formData, director: e.target.value })}
-                readOnly={isEdit}
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Oyuncular (Virgülle)</label>
-              <input
-                type="text"
-                className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                value={formData.cast}
-                onChange={(e) => setFormData({ ...formData, cast: e.target.value })}
-                readOnly={isEdit}
-              />
-            </div>
-          </div>
-
-          <div className="form-grid-2">
-            <div className="form-group">
-              <label className="form-label">Afiş URL</label>
-              <input
-                type="text"
-                className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                value={formData.posterUrl}
-                onChange={(e) => setFormData({ ...formData, posterUrl: e.target.value })}
-                readOnly={isEdit}
-              />
-            </div>
-            <div className="form-group">
-              <label className="form-label">Fragman URL (YouTube)</label>
-              <input
-                type="text"
-                className={`form-input ${isEdit ? 'locked-field' : ''}`}
-                value={formData.trailerUrl}
-                onChange={(e) => setFormData({ ...formData, trailerUrl: e.target.value })}
-                readOnly={isEdit}
-              />
-            </div>
-          </div>
-
-          <div className="form-group">
-            <label className="form-label">Özet</label>
-            <textarea
-              className="form-input form-textarea"
-              value={formData.summary}
-              onChange={(e) => setFormData({ ...formData, summary: e.target.value })}
-            ></textarea>
-          </div>
-            </>
-          )}
-
-          {/* Kişisel İzleme Alanı - Düzenlenebilir */}
-          {isEdit ? (
-            <div className="edit-modal-tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={editModalTab === 'community'}
-                className={`edit-modal-tab-btn ${editModalTab === 'community' ? 'active' : ''}`}
-                onClick={() => setEditModalTab('community')}
-              >
-                <i className="fa-solid fa-earth-americas"></i> Topluluk İncelemesi
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={editModalTab === 'notebook'}
-                className={`edit-modal-tab-btn ${editModalTab === 'notebook' ? 'active' : ''}`}
-                onClick={() => setEditModalTab('notebook')}
-              >
-                <i className="fa-solid fa-lock"></i> Kişisel Defterim (Sadece Ben)
-              </button>
-            </div>
-          ) : (
-            <div className="form-section-divider personal-divider">
-              <i className="fa-solid fa-user-pen"></i> Kişisel İzleme & Puanlama Alanı
-            </div>
-          )}
-
-          {(!isEdit || editModalTab === 'community') && (
-          <div className="personal-tracking-box">
-            <div className="form-grid-2">
-              <div className="form-group">
-                <label className="form-label">Durum</label>
-                <select
-                  className="form-input"
-                  value={formData.status}
-                  onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                >
-                  <option value="plan_to_watch">İzlenecek</option>
-                  <option value="watching">İzleniyor</option>
-                  <option value="watched">İzlendi</option>
-                  <option value="dropped">Bırakıldı</option>
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Senin Puanın (1 - 10)</label>
-                <select
-                  className="form-input"
-                  value={formData.personalRating}
-                  onChange={(e) => setFormData({ ...formData, personalRating: e.target.value })}
-                >
-                  <option value="0">Puan Verilmedi (0)</option>
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
-                    <option key={num} value={num}>
-                      ★ {num} Puan
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Dizi + İzleniyor seçiliyse kaldığın sezon & bölüm zorunlu */}
-            {formData.type === 'series' && formData.status === 'watching' && (
-              <div className="watching-progress-required-box">
-                <div className="watching-req-title mono">
-                  KALDIĞIN YER * (ZORUNLU)
-                </div>
-                <div className="form-grid-2">
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">Kaldığın Sezon *</label>
-                    <input
-                      type="number"
-                      min="1"
-                      max={Math.max(parseInt(formData.totalSeasons, 10) || 50, 50)}
-                      className="form-input"
-                      placeholder="Örn: 1"
-                      value={formData.currentSeason}
-                      onChange={(e) => setFormData({ ...formData, currentSeason: e.target.value })}
-                      required
-                    />
-                  </div>
-                  <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label">Kaldığın Bölüm *</label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="999"
-                      className="form-input"
-                      placeholder="Örn: 4"
-                      value={formData.currentEpisode}
-                      onChange={(e) => setFormData({ ...formData, currentEpisode: e.target.value })}
-                      required
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Puan Geçmişi (Tarih & Saatli) */}
-            {isEdit && editRatingHistory.length > 0 && (
-              <div className="rating-history-box" style={{ marginBottom: '14px' }}>
-                <span className="rating-history-label mono">PUAN GÜNCELLEME GEÇMİŞİ</span>
-                <div className="rating-history-list">
-                  {[...editRatingHistory].reverse().map((h, idx) => (
-                    <div key={idx} className="rating-history-row mono">
-                      <span className="rh-date">{formatDateTime(h.ratedAt)}</span>
-                      <span className="rh-score">★ {h.rating}/10</span>
+                  {/* 2. ETKİLEŞİMLİ 1-10 SİNEMATİK PUAN BARI (Sadece İzliyorum / İzledim durumlarında görünür) */}
+                  {formData.status !== 'plan_to_watch' && (
+                  <div className="cinema-field-block">
+                    <div className="cinema-rating-head">
+                      <label className="cinema-field-label" style={{ marginBottom: 0 }}>
+                        Senin Puanın
+                      </label>
+                      <div className="cinema-rating-display">
+                        {activeRatingVal > 0 ? (
+                          <span className="cinema-rating-value mono">
+                            <Star size={14} fill="currentColor" strokeWidth={0} />
+                            <strong>{activeRatingVal}</strong>
+                            <small>/10</small>
+                          </span>
+                        ) : (
+                          <span className="cinema-rating-none">Puan Verilmedi</span>
+                        )}
+                        {Number(formData.personalRating) > 0 && (
+                          <button
+                            type="button"
+                            className="cinema-rating-clear"
+                            onClick={() => {
+                              setFormData({ ...formData, personalRating: 0 });
+                              setHoverRating(0);
+                            }}
+                          >
+                            Temizle
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  ))}
+
+                    <div
+                      className="cinema-rating-bar"
+                      onMouseLeave={() => setHoverRating(0)}
+                      role="group"
+                      aria-label="1 ile 10 arası puan seç"
+                    >
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => {
+                        const isLit = num <= activeRatingVal;
+                        const isExact = Number(formData.personalRating) === num;
+                        return (
+                          <button
+                            key={num}
+                            type="button"
+                            className={`cinema-rating-cell mono ${isLit ? 'is-lit' : ''} ${isExact ? 'is-exact' : ''}`}
+                            onMouseEnter={() => setHoverRating(num)}
+                            onClick={() =>
+                              setFormData({
+                                ...formData,
+                                personalRating: Number(formData.personalRating) === num ? 0 : num,
+                              })
+                            }
+                            title={isExact ? 'Puanı temizle' : `${num}/10 puan ver`}
+                          >
+                            {num}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  )}
+
+                  {/* Puan Geçmişi (Tarih & Saatli) */}
+                  {isEdit && editRatingHistory.length > 0 && (
+                    <div className="rating-history-box">
+                      <span className="rating-history-label mono">PUAN GÜNCELLEME GEÇMİŞİ</span>
+                      <div className="rating-history-list">
+                        {[...editRatingHistory].reverse().map((h, idx) => (
+                          <div key={idx} className="rating-history-row mono">
+                            <span className="rh-date">{formatDateTime(h.ratedAt)}</span>
+                            <span className="rh-score">★ {h.rating}/10</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. YORUM / İNCELEME KUTUSU */}
+                  <div className="cinema-field-block">
+                    <div className="edit-field-label-row">
+                      <label className="cinema-field-label" style={{ marginBottom: 0 }}>
+                        Yorumun / İncelemen
+                      </label>
+                      {isEdit && notesTimestamp && (
+                        <span className="edit-timestamp-badge mono">
+                          Son kayıt: {formatDateTime(notesTimestamp)}
+                        </span>
+                      )}
+                    </div>
+                    <textarea
+                      className="cinema-review-textarea"
+                      placeholder="Bu yapım hakkında düşüncelerini veya kısa incelemeni paylaş..."
+                      value={formData.personalNotes}
+                      onChange={(e) => setFormData({ ...formData, personalNotes: e.target.value })}
+                      rows={3}
+                    />
+                  </div>
+
+                  {/* 4. FAVORİ ANAHTARI (Modern Toggle Pill Butonları) */}
+                  <div className="cinema-toggles-row">
+                    <button
+                      type="button"
+                      className={`cinema-fav-toggle ${formData.favorite ? 'is-active' : ''}`}
+                      onClick={() => setFormData({ ...formData, favorite: !formData.favorite })}
+                      aria-pressed={formData.favorite}
+                    >
+                      <Heart
+                        size={15}
+                        strokeWidth={1.9}
+                        fill={formData.favorite ? 'currentColor' : 'none'}
+                      />
+                      <span>{formData.favorite ? 'Favorilerimde' : 'Favorilerime Ekle'}</span>
+                    </button>
+
+                    {isEdit && (
+                      <button
+                        type="button"
+                        className={`cinema-pin-toggle ${formData.isPinnedFavorite ? 'is-active' : ''}`}
+                        onClick={() =>
+                          setFormData({ ...formData, isPinnedFavorite: !formData.isPinnedFavorite })
+                        }
+                        aria-pressed={formData.isPinnedFavorite}
+                      >
+                        <Pin size={14} strokeWidth={1.9} />
+                        <span>
+                          {formData.isPinnedFavorite ? "Favori 4'lümde Sabit" : "Favori 4'lüme Sabitle"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
-
-            <div className="form-group">
-              <div className="edit-field-label-row">
-                <label className="form-label" style={{ marginBottom: 0 }}>Yorumun / Topluluk İncelemen</label>
-                {isEdit && notesTimestamp && (
-                  <span className="edit-timestamp-badge mono">
-                    Son kayıt: {formatDateTime(notesTimestamp)}
-                  </span>
-                )}
-              </div>
-              <textarea
-                className="form-input form-textarea"
-                placeholder="Bu film/dizi hakkında toplulukla paylaşmak istediğin yorumun..."
-                value={formData.personalNotes}
-                onChange={(e) => setFormData({ ...formData, personalNotes: e.target.value })}
-                style={{ minHeight: '84px', marginTop: '6px' }}
-              ></textarea>
-            </div>
-
-            <div className="edit-checkboxes-row">
-              <label className="checkbox-custom">
-                <input
-                  type="checkbox"
-                  checked={formData.favorite}
-                  onChange={(e) => setFormData({ ...formData, favorite: e.target.checked })}
-                />
-                <span className="checkmark">
-                  <i className="fa-solid fa-check"></i>
-                </span>
-                <span className="checkbox-label">Favorilere Ekle (Kalp)</span>
-              </label>
-
-              {isEdit && (
-                <label className="checkbox-custom">
-                  <input
-                    type="checkbox"
-                    checked={formData.isPinnedFavorite}
-                    onChange={(e) => setFormData({ ...formData, isPinnedFavorite: e.target.checked })}
-                  />
-                  <span className="checkmark">
-                    <i className="fa-solid fa-check"></i>
-                  </span>
-                  <span className="checkbox-label">Profildeki &quot;Favori 4&apos;lüm&quot;e Sabitle</span>
-                </label>
               )}
-            </div>
-          </div>
+            </>
           )}
 
           {/* TAB 2: KİŞİSEL DEFTERİM (SADECE BEN) */}
@@ -854,11 +1029,16 @@ const MediaModal = ({
                 <i className="fa-solid fa-list-check"></i> Bölüm & Sezonları Aç
               </button>
             )}
-            <button type="submit" className="btn btn-primary">
+            <button
+              type="submit"
+              className="btn btn-primary cinema-save-submit-btn"
+              disabled={!isEdit && (!hasSelectedTitle || !!selectedArchiveMatch)}
+            >
               <i className="fa-solid fa-floppy-disk"></i> Kaydet
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

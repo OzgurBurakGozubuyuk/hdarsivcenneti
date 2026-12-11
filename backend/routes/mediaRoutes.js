@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 
 const Media = require('../models/Media');
 const User = require('../models/User');
+const { FILM_ROBOT_MOVIES } = require('../data/filmRobotCatalog');
 
 let defaultUserId = null;
 async function getFallbackUserId() {
@@ -765,6 +766,69 @@ router.get('/enrich', async (req, res) => {
       } catch (e) {}
     }
 
+    // 2b-bis. Direct TMDB ID enrichment (for items opened from Film Robotu with tmdb_movie_ID / tmdb_tv_ID)
+    const tmdbPrefixMatch = String(searchImdb || '').match(/^tmdb_(movie|tv)_(\d+)$/);
+    if (tmdbPrefixMatch && (process.env.TMDB_READ_ACCESS_TOKEN || process.env.TMDB_API_KEY)) {
+      try {
+        const tKind = tmdbPrefixMatch[1];
+        const tId = tmdbPrefixMatch[2];
+        const tRes = await fetch(
+          buildTmdbUrl(`/${tKind}/${tId}`, {
+            language: 'tr-TR',
+            append_to_response: 'credits,videos,external_ids',
+          }),
+          getTmdbFetchOptions()
+        );
+        if (tRes.ok) {
+          const td = await tRes.json();
+          if (td.overview && (!enriched.summary || td.overview.length > enriched.summary.length)) {
+            enriched.summary = td.overview;
+          }
+          if (td.tagline) enriched.tagline = td.tagline;
+          if (td.runtime) enriched.runtime = `${td.runtime} dk`;
+          else if (Array.isArray(td.episode_run_time) && td.episode_run_time[0]) {
+            enriched.runtime = `${td.episode_run_time[0]} dk`;
+          }
+          if (td.external_ids?.imdb_id) enriched.imdbId = td.external_ids.imdb_id;
+          if (Array.isArray(td.production_countries) && td.production_countries.length > 0 && !enriched.country) {
+            enriched.country = td.production_countries.map((c) => c.name).slice(0, 2).join(', ');
+          }
+          if (td.original_language && !enriched.language) {
+            enriched.language = td.original_language.toUpperCase();
+          }
+          if (td.backdrop_path) {
+            enriched.backdropUrl = `https://image.tmdb.org/t/p/w1280${td.backdrop_path}`;
+          }
+          if (td.poster_path && !enriched.posterUrl) {
+            enriched.posterUrl = `https://image.tmdb.org/t/p/w500${td.poster_path}`;
+          }
+          if (td.credits?.crew && !enriched.director) {
+            const dir = td.credits.crew.find((c) => c.job === 'Director');
+            if (dir?.name) enriched.director = dir.name;
+          }
+          if (!enriched.director && Array.isArray(td.created_by) && td.created_by.length > 0) {
+            enriched.director = td.created_by.map((c) => c.name).join(', ');
+          }
+          if (Array.isArray(td.credits?.cast) && td.credits.cast.length > 0) {
+            enriched.castDetails = td.credits.cast.slice(0, 12).map((c) => ({
+              name: c.name || '',
+              character: c.character || '',
+              photoUrl: c.profile_path ? `https://image.tmdb.org/t/p/w185${c.profile_path}` : '',
+            })).filter((c) => c.name);
+            enriched.cast = enriched.castDetails.map((c) => c.name);
+          }
+          if (Array.isArray(td.videos?.results) && td.videos.results.length > 0) {
+            const ytVids = td.videos.results.filter((v) => v.site === 'YouTube' && v.key);
+            const best =
+              ytVids.find((v) => v.type === 'Trailer' && v.official) ||
+              ytVids.find((v) => v.type === 'Trailer') ||
+              ytVids[0];
+            if (best?.key) enriched.trailerYoutubeId = best.key;
+          }
+        }
+      } catch (e) {}
+    }
+
     // 2c. For movies (or any cast entries still missing portrait photos), fetch real portraits via TVMaze People API
     const baseCastList =
       Array.isArray(enriched.castDetails) && enriched.castDetails.length > 0
@@ -883,56 +947,204 @@ router.get('/enrich', async (req, res) => {
 // ===================================================
 // ARTWORK AUTO-REPAIR + DYNAMIC DISCOVER + SIMILAR API
 // ===================================================
-const DISCOVER_CACHE_TTL_MS = 15 * 60 * 1000;
+const DISCOVER_CACHE_TTL_MS = 30 * 60 * 1000;
 const discoverCache = {
   movies: [],
   moviesFetchedAt: 0,
   series: [],
   seriesFetchedAt: 0,
+  fullSeries: [],
+  fullSeriesFetchedAt: 0,
 };
+// Permanent per-process OMDb metadata/poster cache keyed by imdbId
+const omdbHydrationCache = new Map();
 
-// Diverse curated IMDb ID pool for live OMDb discovery (fetched live, cached 15m)
+async function hydrateMoviePageFromOmdb(items, localLookupByImdb, localLookupByTitle) {
+  return Promise.all(
+    items.map(async (item) => {
+      const normKey = normalizeTitleKey(item.title);
+      const localMatch =
+        (item.imdbId && localLookupByImdb.get(item.imdbId)) ||
+        localLookupByTitle.get(normKey);
+
+      // 1. Check in-memory OMDb cache first (0ms)
+      if (item.imdbId && omdbHydrationCache.has(item.imdbId)) {
+        const cached = omdbHydrationCache.get(item.imdbId);
+        return {
+          ...item,
+          posterUrl: cached.posterUrl || item.posterUrl || localMatch?.posterUrl || '',
+          backdropUrl: cached.backdropUrl || item.backdropUrl || localMatch?.backdropUrl || cached.posterUrl || localMatch?.posterUrl || '',
+          summary: cached.summary || item.summary || localMatch?.summary || '',
+          runtime: cached.runtime || item.runtime || localMatch?.runtime || '',
+          country: cached.country || item.country || localMatch?.country || '',
+        };
+      }
+
+      // 2. If already has a valid poster (e.g. from local DB or TMDB), use it immediately
+      if (isValidImageUrl(item.posterUrl)) {
+        return item;
+      }
+      if (localMatch && isValidImageUrl(localMatch.posterUrl)) {
+        return {
+          ...item,
+          posterUrl: localMatch.posterUrl,
+          backdropUrl: localMatch.backdropUrl || localMatch.posterUrl,
+          summary: item.summary || localMatch.summary || '',
+          runtime: item.runtime || localMatch.runtime || '',
+          country: item.country || localMatch.country || '',
+        };
+      }
+
+      // 3. Hydrate single item from OMDb (only for the 15-20 items on this page)
+      if (item.imdbId && item.imdbId.startsWith('tt')) {
+        try {
+          const data = await fetchOmdb(`i=${encodeURIComponent(item.imdbId)}`);
+          if (data && data.Response === 'True') {
+            const poster =
+              data.Poster && data.Poster !== 'N/A' ? upgradeOmdbPoster(data.Poster) : '';
+            const hydrated = {
+              posterUrl: poster,
+              backdropUrl: poster,
+              summary: data.Plot && data.Plot !== 'N/A' ? data.Plot : '',
+              runtime: data.Runtime && data.Runtime !== 'N/A' ? data.Runtime : '',
+              country: data.Country && data.Country !== 'N/A' ? data.Country : '',
+              imdbRating: parseFloat(data.imdbRating) || item.imdbRating,
+            };
+            if (poster) {
+              omdbHydrationCache.set(item.imdbId, hydrated);
+            }
+            return { ...item, ...hydrated };
+          }
+        } catch {}
+      }
+
+      return item;
+    })
+  );
+}
+
+async function loadFullTvMazeSeriesPool() {
+  if (
+    discoverCache.fullSeries.length >= 200 &&
+    Date.now() - discoverCache.fullSeriesFetchedAt < DISCOVER_CACHE_TTL_MS
+  ) {
+    return discoverCache.fullSeries;
+  }
+
+  // Fetch 5 pages from keyless TVMaze API (~1,200 real TV series with verified posters)
+  const pages = [0, 1, 2, 3, 4];
+  const pageResults = await Promise.all(
+    pages.map(async (p) => {
+      try {
+        const r = await fetch(`https://api.tvmaze.com/shows?page=${p}`, {
+          signal: AbortSignal.timeout(7000),
+        });
+        if (!r.ok) return [];
+        return await r.json();
+      } catch {
+        return [];
+      }
+    })
+  );
+
+  const collected = [];
+  const seen = new Set();
+  pageResults.flat().forEach((show) => {
+    if (!show || !show.name || !show.image?.original) return;
+    const imdbId = show.externals?.imdb || `tvm_${show.id}`;
+    if (seen.has(imdbId)) return;
+    seen.add(imdbId);
+    const rating = show.rating?.average ? Number(show.rating.average.toFixed(1)) : 0;
+    const cleanSummary = (show.summary || '').replace(/<[^>]*>?/gm, '').trim();
+    collected.push({
+      imdbId,
+      title: show.name,
+      originalTitle: show.name,
+      type: 'series',
+      year: show.premiered ? parseInt(show.premiered.slice(0, 4), 10) : undefined,
+      imdbRating: rating,
+      posterUrl: show.image.original || show.image.medium,
+      backdropUrl: show.image.original || show.image.medium,
+      summary: cleanSummary,
+      genre: Array.isArray(show.genres) ? show.genres : [],
+      runtime: show.averageRuntime ? `${show.averageRuntime} dk` : '',
+      country: show.network?.country?.name || show.webChannel?.country?.name || '',
+      language: show.language || 'English',
+      popularity: Number(show.weight) || 50,
+      votesCount: Number(show.weight) ? Number(show.weight) * 1500 : 12000,
+      isExternalData: true,
+    });
+  });
+
+  if (collected.length > 0) {
+    discoverCache.fullSeries = collected;
+    discoverCache.fullSeriesFetchedAt = Date.now();
+  }
+  return discoverCache.fullSeries;
+}
+
+// Diverse curated IMDb ID pool for live OMDb discovery & Film Robotu (fetched live, cached 15m)
 const DISCOVER_MOVIE_IMDB_IDS = [
-  'tt15398776', // Oppenheimer (2023)
-  'tt15239678', // Dune: Part Two (2024)
-  'tt0816692',  // Interstellar (2014)
-  'tt6751668',  // Parasite (2019)
-  'tt1856101',  // Blade Runner 2049 (2017)
-  'tt0114369',  // Se7en (1995)
-  'tt1375666',  // Inception (2010)
-  'tt14230458', // Poor Things (2023)
-  'tt17009710', // Anatomy of a Fall (2023)
-  'tt6710474',  // Everything Everywhere All at Once (2022)
-  'tt13238346', // Past Lives (2023)
-  'tt14849194', // The Holdovers (2023)
-  'tt0364569',  // Oldboy (2003)
-  'tt0405094',  // The Lives of Others (2006)
-  'tt0245429',  // Spirited Away (2001)
-  'tt2582802',  // Whiplash (2014)
-  'tt2278388',  // The Grand Budapest Hotel (2014)
-  'tt1392190',  // Mad Max: Fury Road (2015)
-  'tt2543164',  // Arrival (2016)
-  'tt1392214',  // Prisoners (2013)
-  'tt0443706',  // Zodiac (2007)
-  'tt0477348',  // No Country for Old Men (2007)
-  'tt0469494',  // There Will Be Blood (2007)
-  'tt0118715',  // The Big Lebowski (1998)
-  'tt0780504',  // Drive (2011)
-  'tt0482571',  // The Prestige (2006)
-  'tt0209144',  // Memento (2000)
-  'tt1130884',  // Shutter Island (2010)
-  'tt0407887',  // The Departed (2006)
-  'tt0133093',  // The Matrix (1999)
-  'tt0169547',  // American Beauty (1999)
-  'tt1663202',  // The Revenant (2015)
-  'tt3397884',  // Sicario (2015)
-  'tt5013056',  // Dunkirk (2017)
-  'tt8579674',  // 1917 (2019)
-  'tt10366206', // John Wick: Chapter 4 (2023)
-  'tt9362722',  // Spider-Man: Across the Spider-Verse (2023)
-  'tt1160419',  // Dune (2021)
-  'tt1877830',  // The Batman (2022)
-  'tt8946378',  // Knives Out (2019)
+  'tt15398776', // Oppenheimer (2023) - en
+  'tt15239678', // Dune: Part Two (2024) - en
+  'tt0816692',  // Interstellar (2014) - en
+  'tt6751668',  // Parasite (2019) - ko
+  'tt1856101',  // Blade Runner 2049 (2017) - en
+  'tt0114369',  // Se7en (1995) - en
+  'tt1375666',  // Inception (2010) - en
+  'tt14230458', // Poor Things (2023) - en
+  'tt17009710', // Anatomy of a Fall (2023) - fr
+  'tt6710474',  // Everything Everywhere All at Once (2022) - en
+  'tt13238346', // Past Lives (2023) - ko/en
+  'tt14849194', // The Holdovers (2023) - en
+  'tt0364569',  // Oldboy (2003) - ko
+  'tt0353969',  // Memories of Murder (2003) - ko
+  'tt4016934',  // The Handmaiden (2016) - ko
+  'tt0405094',  // The Lives of Others (2006) - de
+  'tt0363163',  // Downfall (2004) - de
+  'tt0130827',  // Run Lola Run (1998) - de
+  'tt0245429',  // Spirited Away (2001) - ja
+  'tt5311514',  // Your Name (2016) - ja
+  'tt0119698',  // Princess Mononoke (1997) - ja
+  'tt0095327',  // Grave of the Fireflies (1988) - ja
+  'tt0047478',  // Seven Samurai (1954) - ja
+  'tt1675434',  // The Intouchables (2011) - fr
+  'tt0211915',  // Amelie (2001) - fr
+  'tt8613070',  // Portrait of a Lady on Fire (2019) - fr
+  'tt0457430',  // Pan's Labyrinth (2006) - es
+  'tt1305806',  // The Secret in Their Eyes (2009) - es
+  'tt4857264',  // The Invisible Guest (2016) - es
+  'tt0476735',  // Babam ve Oglum (2005) - tr
+  'tt2758880',  // Winter Sleep / Kis Uykusu (2014) - tr
+  'tt0116231',  // Eskiya (1996) - tr
+  'tt1827487',  // Once Upon a Time in Anatolia (2011) - tr
+  'tt0068646',  // The Godfather (1972) - en
+  'tt0078748',  // Alien (1979) - en
+  'tt0081505',  // The Shining (1980) - en
+  'tt0083658',  // Blade Runner (1982) - en
+  'tt0050083',  // 12 Angry Men (1957) - en
+  'tt2582802',  // Whiplash (2014) - en
+  'tt2278388',  // The Grand Budapest Hotel (2014) - en
+  'tt1392190',  // Mad Max: Fury Road (2015) - en
+  'tt2543164',  // Arrival (2016) - en
+  'tt1392214',  // Prisoners (2013) - en
+  'tt0443706',  // Zodiac (2007) - en
+  'tt0477348',  // No Country for Old Men (2007) - en
+  'tt0469494',  // There Will Be Blood (2007) - en
+  'tt0118715',  // The Big Lebowski (1998) - en
+  'tt0780504',  // Drive (2011) - en
+  'tt0482571',  // The Prestige (2006) - en
+  'tt0209144',  // Memento (2000) - en
+  'tt1130884',  // Shutter Island (2010) - en
+  'tt0407887',  // The Departed (2006) - en
+  'tt0133093',  // The Matrix (1999) - en
+  'tt3397884',  // Sicario (2015) - en
+  'tt8579674',  // 1917 (2019) - en
+  'tt10366206', // John Wick: Chapter 4 (2023) - en
+  'tt9362722',  // Spider-Man: Across the Spider-Verse (2023) - en
+  'tt1160419',  // Dune (2021) - en
+  'tt1877830',  // The Batman (2022) - en
+  'tt8946378',  // Knives Out (2019) - en
 ];
 
 function isValidImageUrl(url) {
@@ -973,37 +1185,96 @@ function normalizeTitleKey(t) {
     .trim();
 }
 
-async function resolveMediaArtwork({ title = '', originalTitle = '', type = 'movie', imdbId = '' }) {
+function hasTmdbCredentials() {
+  return Boolean(process.env.TMDB_READ_ACCESS_TOKEN || process.env.TMDB_API_KEY);
+}
+
+function isBrokenOrMissingBackdrop(backdropUrl, posterUrl) {
+  if (!isValidImageUrl(backdropUrl)) return true;
+  if (posterUrl && backdropUrl === posterUrl && !backdropUrl.includes('/t/p/w1280/')) return true;
+  return false;
+}
+
+async function resolveMediaArtwork({ title = '', originalTitle = '', type = 'movie', imdbId = '', year = '' }) {
   let posterUrl = '';
   let backdropUrl = '';
   const searchTitle = (originalTitle || title || '').replace(/\s*\([^)]*\)\s*/g, '').trim();
-  const tmdbKey = process.env.TMDB_API_KEY;
+  const altTitle = (title || '').replace(/\s*\([^)]*\)\s*/g, '').trim();
 
-  // 1. Optional TMDB high-res poster + backdrop
-  if (tmdbKey && (imdbId?.startsWith('tt') || searchTitle)) {
+  // 1. TMDB high-res w500 poster + w1280 backdrop (supports TMDB_READ_ACCESS_TOKEN & TMDB_API_KEY)
+  if (hasTmdbCredentials() && (imdbId || searchTitle || altTitle)) {
     try {
       let item = null;
-      if (imdbId && imdbId.startsWith('tt')) {
+
+      // 1a. Direct TMDB prefixed ID (tmdb_movie_123 / tmdb_tv_123)
+      const tmdbPrefix = String(imdbId || '').match(/^tmdb_(movie|tv)_(\d+)$/);
+      if (tmdbPrefix) {
         const r = await fetch(
-          `https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?api_key=${tmdbKey}&external_source=imdb_id`,
-          { signal: AbortSignal.timeout(4000) }
+          buildTmdbUrl(`/${tmdbPrefix[1]}/${tmdbPrefix[2]}`, { language: 'tr-TR' }),
+          getTmdbFetchOptions()
+        );
+        if (r.ok) item = await r.json();
+      }
+
+      // 1b. Exact IMDb ID lookup via TMDB /find
+      if (!item && imdbId && imdbId.startsWith('tt')) {
+        const r = await fetch(
+          buildTmdbUrl(`/find/${encodeURIComponent(imdbId)}`, { external_source: 'imdb_id' }),
+          getTmdbFetchOptions()
         );
         if (r.ok) {
           const d = await r.json();
-          item = type === 'series' ? d.tv_results?.[0] || d.movie_results?.[0] : d.movie_results?.[0] || d.tv_results?.[0];
+          item =
+            type === 'series'
+              ? d.tv_results?.[0] || d.movie_results?.[0]
+              : d.movie_results?.[0] || d.tv_results?.[0];
         }
       }
-      if (!item && searchTitle) {
+
+      // 1c. Typed TMDB search (/search/tv or /search/movie)
+      const queries = [...new Set([searchTitle, altTitle].filter(Boolean))];
+      for (const q of queries) {
+        if (item && item.poster_path && item.backdrop_path) break;
         const endpoint = type === 'series' ? 'tv' : 'movie';
+        const searchParams = { query: q, include_adult: 'false' };
+        if (year) {
+          searchParams[type === 'series' ? 'first_air_date_year' : 'year'] = year;
+        }
+        const r = await fetch(buildTmdbUrl(`/search/${endpoint}`, searchParams), getTmdbFetchOptions());
+        if (r.ok) {
+          const d = await r.json();
+          const candidates = Array.isArray(d.results) ? d.results : [];
+          const best =
+            candidates.find((c) => c.poster_path && c.backdrop_path) ||
+            candidates.find((c) => c.poster_path || c.backdrop_path) ||
+            candidates[0];
+          if (best) {
+            item = best;
+            break;
+          }
+        }
+      }
+
+      // 1d. Fallback to TMDB /search/multi if typed search missed
+      if ((!item || (!item.poster_path && !item.backdrop_path)) && queries.length > 0) {
         const r = await fetch(
-          `https://api.themoviedb.org/3/search/${endpoint}?api_key=${tmdbKey}&query=${encodeURIComponent(searchTitle)}`,
-          { signal: AbortSignal.timeout(4000) }
+          buildTmdbUrl('/search/multi', { query: queries[0], include_adult: 'false' }),
+          getTmdbFetchOptions()
         );
         if (r.ok) {
           const d = await r.json();
-          item = d.results?.[0];
+          const valid = (Array.isArray(d.results) ? d.results : []).filter(
+            (c) => c && (c.media_type === 'movie' || c.media_type === 'tv')
+          );
+          const preferredType = type === 'series' ? 'tv' : 'movie';
+          item =
+            valid.find((c) => c.media_type === preferredType && c.poster_path && c.backdrop_path) ||
+            valid.find((c) => c.poster_path && c.backdrop_path) ||
+            valid.find((c) => c.poster_path || c.backdrop_path) ||
+            item;
         }
       }
+
       if (item) {
         if (item.poster_path) posterUrl = `https://image.tmdb.org/t/p/w500${item.poster_path}`;
         if (item.backdrop_path) backdropUrl = `https://image.tmdb.org/t/p/w1280${item.backdrop_path}`;
@@ -1011,7 +1282,7 @@ async function resolveMediaArtwork({ title = '', originalTitle = '', type = 'mov
     } catch {}
   }
 
-  // 2. TVMaze for Series (both poster and real widescreen background!)
+  // 2. TVMaze fallback for Series if TMDB didn't provide artwork
   if (type === 'series' && (!posterUrl || !backdropUrl)) {
     try {
       let show = null;
@@ -1080,6 +1351,227 @@ async function resolveMediaArtwork({ title = '', originalTitle = '', type = 'mov
   return { posterUrl, backdropUrl };
 }
 
+// Reusable permanent DB artwork repair helper (repairs missing/invalid/broken poster & backdrop via TMDB)
+async function repairBrokenMediaArtworkInDb({
+  userId = null,
+  brokenIds = [],
+  limit = 20,
+  verifyRemote = true,
+} = {}) {
+  const validBrokenIds = Array.isArray(brokenIds)
+    ? brokenIds.filter((id) => mongoose.Types.ObjectId.isValid(id))
+    : [];
+
+  const baseFilter = userId ? { user: userId } : {};
+  let candidates = [];
+
+  if (validBrokenIds.length > 0) {
+    candidates = await Media.find({
+      ...baseFilter,
+      $or: [
+        { _id: { $in: validBrokenIds } },
+        { posterUrl: { $in: ['', null, 'N/A'] } },
+        { posterUrl: { $not: /^https?:\/\//i } },
+        { backdropUrl: { $in: ['', null, 'N/A'] } },
+        { backdropUrl: { $exists: false } },
+        { backdropUrl: { $not: /^https?:\/\//i } },
+      ],
+    }).limit(limit);
+  } else {
+    // Also inspect local records whose poster might be broken/404 or lacking w1280 backdrop
+    const allDocs = await Media.find(baseFilter).sort({ updatedAt: -1 }).limit(Math.max(limit * 2, 40));
+    for (const doc of allDocs) {
+      if (candidates.length >= limit) break;
+      const missingPoster = !isValidImageUrl(doc.posterUrl);
+      const missingBackdrop = isBrokenOrMissingBackdrop(doc.backdropUrl, doc.posterUrl);
+      if (missingPoster || missingBackdrop) {
+        candidates.push(doc);
+        continue;
+      }
+      if (verifyRemote && !doc.posterUrl.includes('image.tmdb.org')) {
+        const reachable = await verifyImageReachable(doc.posterUrl);
+        if (!reachable) {
+          candidates.push(doc);
+        }
+      }
+    }
+  }
+
+  if (candidates.length === 0) return [];
+
+  const repairedDocs = [];
+  for (const doc of candidates) {
+    try {
+      const isExplicitBroken = validBrokenIds.includes(String(doc._id));
+      let posterNeedsFix = isExplicitBroken || !isValidImageUrl(doc.posterUrl);
+      if (!posterNeedsFix && verifyRemote) {
+        const ok = await verifyImageReachable(doc.posterUrl);
+        if (!ok) posterNeedsFix = true;
+      }
+
+      let backdropNeedsFix = isExplicitBroken || isBrokenOrMissingBackdrop(doc.backdropUrl, doc.posterUrl);
+      if (!backdropNeedsFix && verifyRemote && doc.backdropUrl) {
+        const ok = await verifyImageReachable(doc.backdropUrl);
+        if (!ok) backdropNeedsFix = true;
+      }
+
+      if (!posterNeedsFix && !backdropNeedsFix) continue;
+
+      const resolved = await resolveMediaArtwork({
+        title: doc.title,
+        originalTitle: doc.originalTitle,
+        type: doc.type,
+        imdbId: doc.imdbId,
+        year: doc.year || '',
+      });
+
+      let changed = false;
+      if (posterNeedsFix && resolved.posterUrl && resolved.posterUrl !== doc.posterUrl) {
+        doc.posterUrl = resolved.posterUrl;
+        changed = true;
+      }
+      if (backdropNeedsFix && resolved.backdropUrl && resolved.backdropUrl !== doc.backdropUrl) {
+        doc.backdropUrl = resolved.backdropUrl;
+        changed = true;
+      } else if (backdropNeedsFix && !doc.backdropUrl && doc.posterUrl) {
+        doc.backdropUrl = doc.posterUrl;
+        changed = true;
+      }
+
+      if (changed) {
+        await doc.save();
+        repairedDocs.push(doc);
+      }
+    } catch {}
+  }
+
+  return repairedDocs;
+}
+
+function mapTmdbItemToMedia(item, kind, enOverviewMap = null) {
+  const isTv = kind === 'tv';
+  const dateStr = isTv ? item.first_air_date : item.release_date;
+  const genreNames = (Array.isArray(item.genre_ids) ? item.genre_ids : [])
+    .map((gid) => TMDB_GENRE_ID_TO_TR[gid])
+    .filter(Boolean);
+  const trSummary = (item.overview || '').trim();
+  const enSummary = enOverviewMap ? (enOverviewMap.get(`${kind}_${item.id}`) || '').trim() : '';
+
+  return {
+    tmdbId: item.id,
+    imdbId: `tmdb_${kind}_${item.id}`,
+    title: isTv ? item.name || item.original_name : item.title || item.original_title,
+    originalTitle: isTv ? item.original_name || item.name : item.original_title || item.title,
+    type: isTv ? 'series' : 'movie',
+    year: dateStr ? parseInt(dateStr.slice(0, 4), 10) : undefined,
+    genre: genreNames,
+    imdbRating: item.vote_average ? Number(item.vote_average.toFixed(1)) : 0,
+    posterUrl: item.poster_path ? `https://image.tmdb.org/t/p/w500${item.poster_path}` : '',
+    backdropUrl: item.backdrop_path ? `https://image.tmdb.org/t/p/w1280${item.backdrop_path}` : '',
+    summary: trSummary || enSummary,
+    language: item.original_language || '',
+    popularity: item.popularity || 50,
+    votesCount: item.vote_count || 500,
+    isExternalData: true,
+  };
+}
+
+async function fetchTmdbListWithEnFallback(path, kind, extraParams = {}) {
+  const [trRes, enRes] = await Promise.all([
+    fetch(buildTmdbUrl(path, { language: 'tr-TR', ...extraParams }), getTmdbFetchOptions()).catch(() => null),
+    fetch(buildTmdbUrl(path, { language: 'en-US', ...extraParams }), getTmdbFetchOptions()).catch(() => null),
+  ]);
+
+  const trData = trRes && trRes.ok ? await trRes.json().catch(() => null) : null;
+  const enData = enRes && enRes.ok ? await enRes.json().catch(() => null) : null;
+
+  const enOverviewMap = new Map();
+  (enData?.results || []).forEach((it) => {
+    if (!it || !it.id) return;
+    const resolvedKind = kind === 'all' ? it.media_type : kind;
+    if (resolvedKind === 'movie' || resolvedKind === 'tv') {
+      enOverviewMap.set(`${resolvedKind}_${it.id}`, it.overview || '');
+    }
+  });
+
+  const primaryList = Array.isArray(trData?.results) && trData.results.length > 0
+    ? trData.results
+    : Array.isArray(enData?.results)
+    ? enData.results
+    : [];
+
+  return primaryList
+    .filter((it) => {
+      if (!it || !it.id) return false;
+      const resolvedKind = kind === 'all' ? it.media_type : kind;
+      return resolvedKind === 'movie' || resolvedKind === 'tv';
+    })
+    .map((it) => {
+      const resolvedKind = kind === 'all' ? it.media_type : kind;
+      return mapTmdbItemToMedia(it, resolvedKind, enOverviewMap);
+    });
+}
+
+// Hero 5-slide cache (per mode: 'all' | 'movie' | 'series')
+const HERO_CACHE_TTL_MS = 20 * 60 * 1000;
+const heroCache = {
+  all: { items: [], fetchedAt: 0 },
+  movie: { items: [], fetchedAt: 0 },
+  series: { items: [], fetchedAt: 0 },
+};
+
+async function loadHeroSlides(mode = 'all') {
+  const normalizedMode = mode === 'movie' || mode === 'series' ? mode : 'all';
+  const cached = heroCache[normalizedMode];
+  if (cached && cached.items.length >= 5 && Date.now() - cached.fetchedAt < HERO_CACHE_TTL_MS) {
+    return cached.items;
+  }
+
+  let slides = [];
+  if (hasTmdbCredentials()) {
+    try {
+      const tmdbScope =
+        normalizedMode === 'movie' ? 'movie' : normalizedMode === 'series' ? 'tv' : 'all';
+      const raw = await fetchTmdbListWithEnFallback(`/trending/${tmdbScope}/week`, tmdbScope);
+      const seen = new Set();
+      for (const item of raw) {
+        if (!isValidImageUrl(item.backdropUrl) || !isValidImageUrl(item.posterUrl)) continue;
+        const key = item.imdbId || normalizeTitleKey(item.title);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        slides.push(item);
+        if (slides.length >= 5) break;
+      }
+    } catch {}
+  }
+
+  // Fallback only if TMDB failed: pick valid poster+backdrop items from discover pools (never broken)
+  if (slides.length < 5) {
+    try {
+      const fallbackPool =
+        normalizedMode === 'movie'
+          ? await loadDiscoverMoviesPool()
+          : normalizedMode === 'series'
+          ? await loadDiscoverSeriesPool()
+          : [...(await loadDiscoverMoviesPool()), ...(await loadDiscoverSeriesPool())];
+      const seen = new Set(slides.map((s) => s.imdbId || normalizeTitleKey(s.title)));
+      for (const item of fallbackPool) {
+        if (!isValidImageUrl(item.backdropUrl) || !isValidImageUrl(item.posterUrl)) continue;
+        const key = item.imdbId || normalizeTitleKey(item.title);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        slides.push(item);
+        if (slides.length >= 5) break;
+      }
+    } catch {}
+  }
+
+  if (slides.length > 0) {
+    heroCache[normalizedMode] = { items: slides.slice(0, 5), fetchedAt: Date.now() };
+  }
+  return slides.slice(0, 5);
+}
+
 async function loadDiscoverSeriesPool() {
   if (
     discoverCache.series.length >= 24 &&
@@ -1088,40 +1580,35 @@ async function loadDiscoverSeriesPool() {
     return discoverCache.series;
   }
 
-  const tmdbKey = process.env.TMDB_API_KEY;
   const collected = [];
+  const seenKeys = new Set();
+  const pushUnique = (item) => {
+    if (!item || !item.title || !isValidImageUrl(item.posterUrl)) return;
+    const key = item.imdbId || normalizeTitleKey(item.title);
+    const titleKey = normalizeTitleKey(item.title);
+    if (!key || seenKeys.has(key) || (titleKey && seenKeys.has(titleKey))) return;
+    seenKeys.add(key);
+    if (titleKey) seenKeys.add(titleKey);
+    collected.push(item);
+  };
 
-  if (tmdbKey) {
+  if (hasTmdbCredentials()) {
     try {
-      const r = await fetch(
-        `https://api.themoviedb.org/3/trending/tv/week?api_key=${tmdbKey}&language=tr-TR`,
-        { signal: AbortSignal.timeout(5000) }
-      );
-      if (r.ok) {
-        const d = await r.json();
-        (d.results || []).forEach((s) => {
-          if (!s.poster_path) return;
-          collected.push({
-            title: s.name || s.original_name,
-            originalTitle: s.original_name || s.name,
-            type: 'series',
-            year: s.first_air_date ? parseInt(s.first_air_date.slice(0, 4), 10) : undefined,
-            imdbRating: s.vote_average ? Number(s.vote_average.toFixed(1)) : 0,
-            posterUrl: `https://image.tmdb.org/t/p/w500${s.poster_path}`,
-            backdropUrl: s.backdrop_path
-              ? `https://image.tmdb.org/t/p/w1280${s.backdrop_path}`
-              : `https://image.tmdb.org/t/p/w780${s.poster_path}`,
-            summary: s.overview || '',
-            genre: [],
-            isExternalData: true,
-          });
-        });
+      const [popularList, topRatedList] = await Promise.all([
+        fetchTmdbListWithEnFallback('/tv/popular', 'tv', { page: 1 }),
+        fetchTmdbListWithEnFallback('/tv/top_rated', 'tv', { page: 1 }),
+      ]);
+      // Interleave popular & top-rated for rich diversity
+      const maxLen = Math.max(popularList.length, topRatedList.length);
+      for (let i = 0; i < maxLen; i += 1) {
+        if (popularList[i]) pushUnique(popularList[i]);
+        if (topRatedList[i]) pushUnique(topRatedList[i]);
       }
     } catch {}
   }
 
-  // Always augment with TVMaze real acclaimed shows across multiple pages (keyless & reliable)
-  if (collected.length < 30) {
+  // Fallback to TVMaze only if TMDB didn't yield enough shows
+  if (collected.length < 24) {
     const pages = shuffleArray([0, 1, 2, 3, 4]).slice(0, 2);
     const pageResults = await Promise.all(
       pages.map(async (page) => {
@@ -1143,7 +1630,7 @@ async function loadDiscoverSeriesPool() {
       const rating = show.rating?.average || 0;
       if (rating < 7.6) return;
       const cleanSummary = (show.summary || '').replace(/<[^>]*>?/gm, '').trim();
-      collected.push({
+      pushUnique({
         imdbId: show.externals?.imdb || `tvm_${show.id}`,
         title: show.name,
         originalTitle: show.name,
@@ -1156,6 +1643,9 @@ async function loadDiscoverSeriesPool() {
         genre: Array.isArray(show.genres) ? show.genres : [],
         runtime: show.averageRuntime ? `${show.averageRuntime} dk` : '',
         country: show.network?.country?.name || show.webChannel?.country?.name || '',
+        language: show.language || 'English',
+        popularity: Number(show.weight) || 50,
+        votesCount: Number(show.weight) ? Number(show.weight) * 1200 : 10000,
         isExternalData: true,
       });
     });
@@ -1168,157 +1658,498 @@ async function loadDiscoverSeriesPool() {
   return discoverCache.series;
 }
 
-async function loadDiscoverMoviesPool() {
+async function loadDiscoverMoviesPool(fullCatalog = false) {
+  const minReady = fullCatalog ? 40 : 24;
   if (
-    discoverCache.movies.length >= 18 &&
+    discoverCache.movies.length >= minReady &&
     Date.now() - discoverCache.moviesFetchedAt < DISCOVER_CACHE_TTL_MS
   ) {
     return discoverCache.movies;
   }
 
-  const tmdbKey = process.env.TMDB_API_KEY;
   const collected = [];
+  const seenKeys = new Set();
+  const pushUnique = (item) => {
+    if (!item || !item.title || !isValidImageUrl(item.posterUrl)) return;
+    const key = item.imdbId || normalizeTitleKey(item.title);
+    const titleKey = normalizeTitleKey(item.title);
+    if (!key || seenKeys.has(key) || (titleKey && seenKeys.has(titleKey))) return;
+    seenKeys.add(key);
+    if (titleKey) seenKeys.add(titleKey);
+    collected.push(item);
+  };
 
-  if (tmdbKey) {
+  if (hasTmdbCredentials() && !fullCatalog) {
     try {
-      const r = await fetch(
-        `https://api.themoviedb.org/3/trending/movie/week?api_key=${tmdbKey}&language=tr-TR`,
-        { signal: AbortSignal.timeout(5000) }
-      );
-      if (r.ok) {
-        const d = await r.json();
-        (d.results || []).forEach((m) => {
-          if (!m.poster_path) return;
-          collected.push({
-            title: m.title || m.original_title,
-            originalTitle: m.original_title || m.title,
-            type: 'movie',
-            year: m.release_date ? parseInt(m.release_date.slice(0, 4), 10) : undefined,
-            imdbRating: m.vote_average ? Number(m.vote_average.toFixed(1)) : 0,
-            posterUrl: `https://image.tmdb.org/t/p/w500${m.poster_path}`,
-            backdropUrl: m.backdrop_path
-              ? `https://image.tmdb.org/t/p/w1280${m.backdrop_path}`
-              : `https://image.tmdb.org/t/p/w780${m.poster_path}`,
-            summary: m.overview || '',
-            genre: [],
-            isExternalData: true,
-          });
-        });
+      const [popularList, topRatedList] = await Promise.all([
+        fetchTmdbListWithEnFallback('/movie/popular', 'movie', { page: 1 }),
+        fetchTmdbListWithEnFallback('/movie/top_rated', 'movie', { page: 1 }),
+      ]);
+      const maxLen = Math.max(popularList.length, topRatedList.length);
+      for (let i = 0; i < maxLen; i += 1) {
+        if (popularList[i]) pushUnique(popularList[i]);
+        if (topRatedList[i]) pushUnique(topRatedList[i]);
       }
     } catch {}
   }
 
-  if (collected.length < 18) {
-    const sampleIds = shuffleArray(DISCOVER_MOVIE_IMDB_IDS).slice(0, 24);
-    const fetched = await Promise.all(
-      sampleIds.map(async (imdbId) => {
-        try {
-          const data = await fetchOmdb(`i=${encodeURIComponent(imdbId)}`);
-          if (!data || data.Response !== 'True' || !data.Poster || data.Poster === 'N/A') {
+  if (collected.length < minReady) {
+    const existingIds = new Set(discoverCache.movies.map((m) => m.imdbId).filter(Boolean));
+    const targetIds = fullCatalog
+      ? DISCOVER_MOVIE_IMDB_IDS.filter((id) => !existingIds.has(id))
+      : shuffleArray(DISCOVER_MOVIE_IMDB_IDS).slice(0, 24);
+
+    // Fetch in small parallel chunks so OMDb responds quickly and reliably
+    const chunkSize = 15;
+    for (let i = 0; i < targetIds.length; i += chunkSize) {
+      const chunk = targetIds.slice(i, i + chunkSize);
+      const fetched = await Promise.all(
+        chunk.map(async (imdbId) => {
+          try {
+            const data = await fetchOmdb(`i=${encodeURIComponent(imdbId)}`);
+            if (!data || data.Response !== 'True' || !data.Poster || data.Poster === 'N/A') {
+              return null;
+            }
+            const poster = upgradeOmdbPoster(data.Poster);
+            const votesNum = data.imdbVotes
+              ? parseInt(String(data.imdbVotes).replace(/[^0-9]/g, ''), 10) || 0
+              : 0;
+            return {
+              imdbId: data.imdbID || imdbId,
+              title: data.Title,
+              originalTitle: data.Title,
+              type: 'movie',
+              year: parseInt(data.Year, 10) || undefined,
+              director: data.Director && data.Director !== 'N/A' ? data.Director : '',
+              runtime: data.Runtime && data.Runtime !== 'N/A' ? data.Runtime : '',
+              country: data.Country && data.Country !== 'N/A' ? data.Country : '',
+              language: data.Language && data.Language !== 'N/A' ? data.Language : 'English',
+              genre:
+                data.Genre && data.Genre !== 'N/A'
+                  ? data.Genre.split(',').map((g) => g.trim()).filter(Boolean)
+                  : [],
+              imdbRating: parseFloat(data.imdbRating) || 0,
+              imdbVotes: data.imdbVotes && data.imdbVotes !== 'N/A' ? data.imdbVotes : '',
+              votesCount: votesNum,
+              popularity: votesNum > 0 ? Math.round(votesNum / 1000) : 50,
+              posterUrl: poster,
+              backdropUrl: poster,
+              summary: data.Plot && data.Plot !== 'N/A' ? data.Plot : '',
+              isExternalData: true,
+            };
+          } catch {
             return null;
           }
-          const poster = upgradeOmdbPoster(data.Poster);
-          return {
-            imdbId: data.imdbID || imdbId,
-            title: data.Title,
-            originalTitle: data.Title,
-            type: 'movie',
-            year: parseInt(data.Year, 10) || undefined,
-            director: data.Director && data.Director !== 'N/A' ? data.Director : '',
-            runtime: data.Runtime && data.Runtime !== 'N/A' ? data.Runtime : '',
-            country: data.Country && data.Country !== 'N/A' ? data.Country : '',
-            genre:
-              data.Genre && data.Genre !== 'N/A'
-                ? data.Genre.split(',').map((g) => g.trim()).filter(Boolean)
-                : [],
-            imdbRating: parseFloat(data.imdbRating) || 0,
-            posterUrl: poster,
-            backdropUrl: poster,
-            summary: data.Plot && data.Plot !== 'N/A' ? data.Plot : '',
-            isExternalData: true,
-          };
-        } catch {
-          return null;
-        }
-      })
-    );
-    fetched.filter(Boolean).forEach((item) => collected.push(item));
+        })
+      );
+      fetched.filter(Boolean).forEach(pushUnique);
+    }
   }
 
   if (collected.length > 0) {
-    discoverCache.movies = collected;
+    const mergedMap = new Map();
+    [...collected, ...discoverCache.movies].forEach((m) => {
+      const k = m.imdbId || normalizeTitleKey(m.title);
+      if (k && !mergedMap.has(k)) mergedMap.set(k, m);
+    });
+    discoverCache.movies = Array.from(mergedMap.values());
     discoverCache.moviesFetchedAt = Date.now();
   }
   return discoverCache.movies;
 }
 
-// POST: Auto-repair missing/broken posterUrl & backdropUrl in MongoDB
+// POST: Auto-repair missing/broken posterUrl & backdropUrl in MongoDB permanently via TMDB
 router.post('/repair-artwork', async (req, res) => {
   try {
     const brokenIds = Array.isArray(req.body?.brokenIds) ? req.body.brokenIds : [];
-    const query = {
-      user: req.userId,
-      $or: [
-        { posterUrl: { $in: ['', null, 'N/A'] } },
-        { backdropUrl: { $in: ['', null] } },
-        { backdropUrl: { $exists: false } },
-        ...(brokenIds.length > 0
-          ? [{ _id: { $in: brokenIds.filter((id) => mongoose.Types.ObjectId.isValid(id)) } }]
-          : []),
-      ],
-    };
-
-    const candidates = await Media.find(query).limit(8);
-    if (candidates.length === 0) {
-      return res.json({ success: true, repaired: [] });
-    }
-
-    const repairedDocs = [];
-    await Promise.all(
-      candidates.map(async (doc) => {
-        try {
-          const isExplicitBroken = brokenIds.includes(String(doc._id));
-          let posterNeedsFix = isExplicitBroken || !isValidImageUrl(doc.posterUrl);
-          if (!posterNeedsFix && doc.posterUrl) {
-            const ok = await verifyImageReachable(doc.posterUrl);
-            if (!ok) posterNeedsFix = true;
-          }
-          const backdropNeedsFix = !isValidImageUrl(doc.backdropUrl);
-          if (!posterNeedsFix && !backdropNeedsFix) return;
-
-          const resolved = await resolveMediaArtwork({
-            title: doc.title,
-            originalTitle: doc.originalTitle,
-            type: doc.type,
-            imdbId: doc.imdbId,
-          });
-
-          let changed = false;
-          if (posterNeedsFix && resolved.posterUrl) {
-            doc.posterUrl = resolved.posterUrl;
-            changed = true;
-          }
-          if (backdropNeedsFix && (resolved.backdropUrl || doc.posterUrl)) {
-            doc.backdropUrl = resolved.backdropUrl || doc.posterUrl;
-            changed = true;
-          }
-          if (changed) {
-            await doc.save();
-            repairedDocs.push(doc);
-          }
-        } catch {}
-      })
-    );
-
+    const repairedDocs = await repairBrokenMediaArtworkInDb({
+      userId: req.userId,
+      brokenIds,
+      limit: 16,
+      verifyRemote: true,
+    });
     res.json({ success: true, count: repairedDocs.length, repaired: repairedDocs });
   } catch (error) {
     res.status(500).json({ success: false, repaired: [], message: error.message });
   }
 });
 
-// GET: Dynamic Discover Feed (Trending Movies & Series from live external APIs)
+// GET: Live 5-slide Cinematic Hero Showcase from TMDB /trending/{all|movie|tv}/week
+router.get('/hero', async (req, res) => {
+  try {
+    const mode = String(req.query.mode || 'all').toLowerCase();
+    const slides = await loadHeroSlides(mode);
+    // Guarantee no slide without valid poster & backdrop ever reaches the hero
+    const verifiedSlides = slides.filter(
+      (s) => s && isValidImageUrl(s.posterUrl) && isValidImageUrl(s.backdropUrl)
+    );
+    res.json({
+      success: true,
+      mode: mode === 'movie' || mode === 'series' ? mode : 'all',
+      slides: verifiedSlides.slice(0, 5),
+    });
+  } catch (error) {
+    res.json({ success: false, slides: [], message: error.message });
+  }
+});
+
+// Genre alias map (Turkish UI labels <-> English OMDb/TVMaze genres <-> TMDB genre IDs)
+const ROBOT_GENRE_MAP = {
+  aksiyon: { aliases: ['action', 'aksiyon'], tmdbMovie: 28, tmdbTv: 10759 },
+  'bilim kurgu': { aliases: ['sci-fi', 'science-fiction', 'science fiction', 'bilim kurgu'], tmdbMovie: 878, tmdbTv: 10765 },
+  dram: { aliases: ['drama', 'dram'], tmdbMovie: 18, tmdbTv: 18 },
+  gerilim: { aliases: ['thriller', 'gerilim', 'suspense'], tmdbMovie: 53, tmdbTv: 9648 },
+  komedi: { aliases: ['comedy', 'komedi'], tmdbMovie: 35, tmdbTv: 35 },
+  korku: { aliases: ['horror', 'korku'], tmdbMovie: 27, tmdbTv: 9648 },
+  'suç': { aliases: ['crime', 'suç', 'suc'], tmdbMovie: 80, tmdbTv: 80 },
+  animasyon: { aliases: ['animation', 'animasyon', 'anime'], tmdbMovie: 16, tmdbTv: 16 },
+  gizem: { aliases: ['mystery', 'gizem'], tmdbMovie: 9648, tmdbTv: 9648 },
+  macera: { aliases: ['adventure', 'macera'], tmdbMovie: 12, tmdbTv: 10759 },
+  romantik: { aliases: ['romance', 'romantik'], tmdbMovie: 10749, tmdbTv: 10749 },
+  fantastik: { aliases: ['fantasy', 'fantastik'], tmdbMovie: 14, tmdbTv: 10765 },
+  tarih: { aliases: ['history', 'tarih', 'war', 'savaş'], tmdbMovie: 36, tmdbTv: 10768 },
+  biyografi: { aliases: ['biography', 'biyografi'], tmdbMovie: 99, tmdbTv: 99 },
+};
+
+const ROBOT_LANGUAGE_ALIASES = {
+  en: ['en', 'english', 'ingilizce'],
+  tr: ['tr', 'turkish', 'türkçe', 'turkce'],
+  ko: ['ko', 'korean', 'korece'],
+  ja: ['ja', 'japanese', 'japonca'],
+  fr: ['fr', 'french', 'fransızca', 'fransizca'],
+  es: ['es', 'spanish', 'ispanyolca'],
+  de: ['de', 'german', 'almanca'],
+};
+
+function parseYearBounds(yearRange, yearFrom, yearTo) {
+  let gte = yearFrom ? parseInt(yearFrom, 10) : null;
+  let lte = yearTo ? parseInt(yearTo, 10) : null;
+  if (yearRange === '2020+') {
+    gte = 2020;
+    lte = null;
+  } else if (yearRange === '2010-2019') {
+    gte = 2010;
+    lte = 2019;
+  } else if (yearRange === '2000-2009') {
+    gte = 2000;
+    lte = 2009;
+  } else if (yearRange === '1990-1999') {
+    gte = 1990;
+    lte = 1999;
+  } else if (yearRange === 'pre-1990') {
+    gte = null;
+    lte = 1989;
+  }
+  return { gte, lte };
+}
+
+const TMDB_GENRE_ID_TO_TR = {
+  28: 'Aksiyon',
+  12: 'Macera',
+  16: 'Animasyon',
+  35: 'Komedi',
+  80: 'Suç',
+  99: 'Belgesel',
+  18: 'Dram',
+  10751: 'Aile',
+  14: 'Fantastik',
+  36: 'Tarih',
+  27: 'Korku',
+  10402: 'Müzik',
+  9648: 'Gizem',
+  10749: 'Romantik',
+  878: 'Bilim Kurgu',
+  10770: 'TV Filmi',
+  53: 'Gerilim',
+  10752: 'Savaş',
+  37: 'Western',
+  10759: 'Aksiyon & Macera',
+  10762: 'Çocuk',
+  10765: 'Bilim Kurgu & Fantazi',
+  10768: 'Savaş & Politik',
+};
+
+function getTmdbFetchOptions() {
+  const token = process.env.TMDB_READ_ACCESS_TOKEN;
+  const headers = { Accept: 'application/json' };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return { headers, signal: AbortSignal.timeout(7000) };
+}
+
+function buildTmdbUrl(path, paramsObj = {}) {
+  const params = new URLSearchParams();
+  Object.entries(paramsObj).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      params.set(k, String(v));
+    }
+  });
+  if (!process.env.TMDB_READ_ACCESS_TOKEN && process.env.TMDB_API_KEY) {
+    params.set('api_key', process.env.TMDB_API_KEY);
+  }
+  const qs = params.toString();
+  return `https://api.themoviedb.org/3${path}${qs ? `?${qs}` : ''}`;
+}
+
+// GET: Dynamic Discover Feed (HomePage strips + Film Robotu filtered & paginated discovery)
 router.get('/discover', async (req, res) => {
   try {
+    const isRobotQuery =
+      req.query.mode === 'robot' ||
+      req.query.type !== undefined ||
+      req.query.genres !== undefined ||
+      req.query.yearRange !== undefined ||
+      req.query.minRating !== undefined ||
+      req.query.language !== undefined ||
+      req.query.sortBy !== undefined ||
+      req.query.page !== undefined;
+
+    // ---------------------------------------------------------
+    // MODE A: FILM ROBOTU (Filtered + Sorted + Paginated)
+    // ---------------------------------------------------------
+    if (isRobotQuery) {
+      const contentType = req.query.type === 'series' ? 'series' : 'movie';
+      const genresRaw = String(req.query.genres || '')
+        .split(',')
+        .map((g) => g.trim().toLowerCase())
+        .filter((g) => g && g !== 'all');
+      const yearRange = String(req.query.yearRange || 'all');
+      const { gte: yearGte, lte: yearLte } = parseYearBounds(
+        yearRange,
+        req.query.yearFrom,
+        req.query.yearTo
+      );
+      const minRating = parseFloat(req.query.minRating) || 0;
+      const language = String(req.query.language || 'all').toLowerCase();
+      const sortBy = String(req.query.sortBy || 'rating_desc');
+      const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+      const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 15, 5), 25);
+
+      const hasTmdbAuth = Boolean(process.env.TMDB_READ_ACCESS_TOKEN || process.env.TMDB_API_KEY);
+
+      // 1. Direct TMDB /discover/movie or /discover/tv (unlimited real catalog)
+      if (hasTmdbAuth) {
+        try {
+          const isTv = contentType === 'series';
+          const endpoint = isTv ? 'tv' : 'movie';
+          const isNicheLang = Boolean(language && language !== 'all' && language !== 'en');
+          const voteCountMin = isNicheLang || sortBy === 'year_desc' ? 20 : 100;
+
+          const tmdbParams = {
+            language: 'tr-TR',
+            include_adult: 'false',
+            page,
+            'vote_count.gte': voteCountMin,
+          };
+
+          if (genresRaw.length > 0) {
+            const ids = [
+              ...new Set(
+                genresRaw
+                  .map((g) => ROBOT_GENRE_MAP[g]?.[isTv ? 'tmdbTv' : 'tmdbMovie'])
+                  .filter(Boolean)
+              ),
+            ];
+            if (ids.length > 0) tmdbParams.with_genres = ids.join(',');
+          }
+
+          if (yearGte) {
+            tmdbParams[isTv ? 'first_air_date.gte' : 'primary_release_date.gte'] = `${yearGte}-01-01`;
+          }
+          if (yearLte) {
+            tmdbParams[isTv ? 'first_air_date.lte' : 'primary_release_date.lte'] = `${yearLte}-12-31`;
+          }
+          if (minRating > 0) {
+            tmdbParams['vote_average.gte'] = minRating;
+          }
+          if (language && language !== 'all') {
+            tmdbParams.with_original_language = language;
+          }
+
+          const tmdbSortMap = {
+            rating_desc: 'vote_average.desc',
+            popularity_desc: 'popularity.desc',
+            year_desc: isTv ? 'first_air_date.desc' : 'primary_release_date.desc',
+            votes_desc: 'vote_count.desc',
+          };
+          tmdbParams.sort_by = tmdbSortMap[sortBy] || 'vote_average.desc';
+
+          const tmdbRes = await fetch(
+            buildTmdbUrl(`/discover/${endpoint}`, tmdbParams),
+            getTmdbFetchOptions()
+          );
+          if (tmdbRes.ok) {
+            const tmdbData = await tmdbRes.json();
+            const rawResults = Array.isArray(tmdbData.results) ? tmdbData.results : [];
+            const mapped = rawResults
+              .filter((r) => r && r.poster_path)
+              .map((r) => {
+                const dateStr = isTv ? r.first_air_date : r.release_date;
+                const genreNames = (Array.isArray(r.genre_ids) ? r.genre_ids : [])
+                  .map((gid) => TMDB_GENRE_ID_TO_TR[gid])
+                  .filter(Boolean);
+                return {
+                  tmdbId: r.id,
+                  imdbId: `tmdb_${endpoint}_${r.id}`,
+                  title: isTv ? r.name || r.original_name : r.title || r.original_title,
+                  originalTitle: isTv ? r.original_name || r.name : r.original_title || r.title,
+                  type: contentType,
+                  year: dateStr ? parseInt(dateStr.slice(0, 4), 10) : undefined,
+                  genre: genreNames,
+                  imdbRating: r.vote_average ? Number(r.vote_average.toFixed(1)) : 0,
+                  posterUrl: `https://image.tmdb.org/t/p/w500${r.poster_path}`,
+                  backdropUrl: r.backdrop_path
+                    ? `https://image.tmdb.org/t/p/w1280${r.backdrop_path}`
+                    : `https://image.tmdb.org/t/p/w780${r.poster_path}`,
+                  summary: r.overview || '',
+                  language: r.original_language || '',
+                  votesCount: r.vote_count || 0,
+                  popularity: r.popularity || 0,
+                  isExternalData: true,
+                };
+              });
+
+            const maxPages = Math.min(tmdbData.total_pages || 1, 500);
+            return res.json({
+              success: true,
+              source: 'tmdb',
+              items: mapped,
+              page,
+              totalPages: maxPages,
+              totalResults: tmdbData.total_results || mapped.length,
+              hasMore: page < maxPages,
+            });
+          }
+        } catch {}
+      }
+
+      // 2. Multi-source smart strategy (NO extra API key needed):
+      //    - Series: ~1,200 real TVMaze shows (/shows?page=0..4) cached in memory
+      //    - Movies: 165-film multilingual curated catalog hydrated page-by-page via OMDb + cached in memory
+      const [externalPool, localPool] = await Promise.all([
+        contentType === 'series' ? loadFullTvMazeSeriesPool() : Promise.resolve(FILM_ROBOT_MOVIES),
+        Media.find({ type: contentType })
+          .select('title originalTitle imdbId type year genre imdbRating posterUrl backdropUrl summary director language runtime country')
+          .limit(120)
+          .lean()
+          .catch(() => []),
+      ]);
+
+      // Build fast local lookup maps so cached posters/details from MongoDB are reused instantly
+      const localLookupByImdb = new Map();
+      const localLookupByTitle = new Map();
+      localPool.forEach((m) => {
+        if (m.imdbId) localLookupByImdb.set(m.imdbId, m);
+        const nk = normalizeTitleKey(m.title);
+        if (nk) localLookupByTitle.set(nk, m);
+        const ok = normalizeTitleKey(m.originalTitle);
+        if (ok) localLookupByTitle.set(ok, m);
+      });
+
+      // Strict deduplication by BOTH imdbId AND normalized title (+ year)
+      // Prevents "Interstellar" & "Interstellar (Yıldızlararası)" from ever appearing twice
+      const merged = [];
+      const seenImdbIds = new Set();
+      const seenTitleKeys = new Set();
+
+      const registerEntry = (entry) => {
+        if (!entry || !entry.title) return;
+        const tKey = normalizeTitleKey(entry.title);
+        const oKey = normalizeTitleKey(entry.originalTitle);
+        const yearSuffix = entry.year ? `|${entry.year}` : '';
+
+        if (entry.imdbId && seenImdbIds.has(entry.imdbId)) return;
+        if (tKey && (seenTitleKeys.has(tKey) || seenTitleKeys.has(`${tKey}${yearSuffix}`))) return;
+        if (oKey && (seenTitleKeys.has(oKey) || seenTitleKeys.has(`${oKey}${yearSuffix}`))) return;
+
+        if (entry.imdbId) seenImdbIds.add(entry.imdbId);
+        if (tKey) {
+          seenTitleKeys.add(tKey);
+          if (yearSuffix) seenTitleKeys.add(`${tKey}${yearSuffix}`);
+        }
+        if (oKey) {
+          seenTitleKeys.add(oKey);
+          if (yearSuffix) seenTitleKeys.add(`${oKey}${yearSuffix}`);
+        }
+        merged.push(entry);
+      };
+
+      // Prioritize external catalog first (has clean imdbId + standardized metadata), then add any unique local DB titles
+      externalPool.forEach(registerEntry);
+      localPool.forEach((m) => {
+        if (isValidImageUrl(m.posterUrl)) registerEntry(m);
+      });
+
+      // Apply Film Robotu filters
+      const filtered = merged.filter((item) => {
+        // Year filter
+        if (yearGte && (!item.year || Number(item.year) < yearGte)) return false;
+        if (yearLte && (!item.year || Number(item.year) > yearLte)) return false;
+
+        // Rating filter
+        if (minRating > 0 && (Number(item.imdbRating) || 0) < minRating) return false;
+
+        // Genre filter (match any selected genre against Turkish/English aliases)
+        if (genresRaw.length > 0) {
+          const itemGenres = (Array.isArray(item.genre) ? item.genre : [])
+            .map((g) => String(g).toLowerCase().trim());
+          const matchesGenre = genresRaw.some((selected) => {
+            const aliases = ROBOT_GENRE_MAP[selected]?.aliases || [selected];
+            return itemGenres.some((ig) => aliases.some((a) => ig.includes(a)));
+          });
+          if (!matchesGenre) return false;
+        }
+
+        // Original language filter
+        if (language && language !== 'all') {
+          const itemLang = String(item.language || '').toLowerCase();
+          const aliases = ROBOT_LANGUAGE_ALIASES[language] || [language];
+          const matchesLang = aliases.some((a) => itemLang.includes(a));
+          if (!matchesLang) return false;
+        }
+
+        return true;
+      });
+
+      // Sort
+      filtered.sort((a, b) => {
+        if (sortBy === 'year_desc') {
+          return (Number(b.year) || 0) - (Number(a.year) || 0) || (Number(b.imdbRating) || 0) - (Number(a.imdbRating) || 0);
+        }
+        if (sortBy === 'popularity_desc') {
+          return (Number(b.popularity) || 0) - (Number(a.popularity) || 0) || (Number(b.imdbRating) || 0) - (Number(a.imdbRating) || 0);
+        }
+        if (sortBy === 'votes_desc') {
+          return (Number(b.votesCount) || 0) - (Number(a.votesCount) || 0) || (Number(b.imdbRating) || 0) - (Number(a.imdbRating) || 0);
+        }
+        // Default: rating_desc
+        return (Number(b.imdbRating) || 0) - (Number(a.imdbRating) || 0) || (Number(b.votesCount) || 0) - (Number(a.votesCount) || 0);
+      });
+
+      const totalResults = filtered.length;
+      const totalPages = Math.max(Math.ceil(totalResults / limit), 1);
+      const start = (page - 1) * limit;
+      let pagedItems = filtered.slice(start, start + limit);
+
+      // Hydrate posters & summaries ONLY for the 15-20 items on this page (fast & cached!)
+      if (contentType === 'movie') {
+        pagedItems = await hydrateMoviePageFromOmdb(pagedItems, localLookupByImdb, localLookupByTitle);
+      }
+
+      return res.json({
+        success: true,
+        items: pagedItems,
+        page,
+        totalPages,
+        totalResults,
+        hasMore: page < totalPages,
+      });
+    }
+
+    // ---------------------------------------------------------
+    // MODE B: HOMEPAGE STRIPS (Existing backward-compatible response)
+    // ---------------------------------------------------------
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 12, 4), 20);
     const excludeWatched = req.query.excludeWatched !== '0';
 
@@ -1365,7 +2196,7 @@ router.get('/discover', async (req, res) => {
       series: filterAndPick(seriesPool),
     });
   } catch (error) {
-    res.json({ success: false, movies: [], series: [], message: error.message });
+    res.json({ success: false, items: [], movies: [], series: [], message: error.message });
   }
 });
 
@@ -1502,15 +2333,55 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// POST: Create a new media item
+// POST: Create a new media item (with duplicate protection)
 router.post('/', async (req, res) => {
   try {
     const {
       title, originalTitle, type, genre, year, director,
       cast, imdbRating, personalRating, posterUrl, backdropUrl, trailerUrl,
       summary, status, seasons, episodes, currentSeason, currentEpisode, favorite, personalNotes, privateNote,
-      favoriteQuote, moodTags, watchContext, rewatchCount, isPinnedFavorite, isExternalData, imdbId
+      favoriteQuote, moodTags, watchContext, rewatchCount, isPinnedFavorite, isExternalData, imdbId, tmdbId
     } = req.body;
+
+    // Duplicate protection: check current user's existing items by imdbId, tmdbId, or normalized title + year
+    const incomingImdb = String(imdbId || '').trim();
+    const incomingTmdbKey = tmdbId ? `tmdb_${type === 'series' ? 'tv' : 'movie'}_${tmdbId}` : '';
+    const incomingTitleKey = normalizeTitleKey(title);
+    const incomingOrigKey = normalizeTitleKey(originalTitle);
+    const incomingYear = year ? Number(year) : null;
+
+    const existingUserItems = await Media.find({ user: req.userId })
+      .select('_id title originalTitle year imdbId status')
+      .lean();
+
+    const duplicateMatch = existingUserItems.find((m) => {
+      if (incomingImdb && m.imdbId && m.imdbId === incomingImdb) return true;
+      if (incomingTmdbKey && m.imdbId && m.imdbId === incomingTmdbKey) return true;
+      const mTitleKey = normalizeTitleKey(m.title);
+      const mOrigKey = normalizeTitleKey(m.originalTitle);
+      const titleMatches =
+        (incomingTitleKey && (mTitleKey === incomingTitleKey || mOrigKey === incomingTitleKey)) ||
+        (incomingOrigKey && (mTitleKey === incomingOrigKey || mOrigKey === incomingOrigKey));
+      if (!titleMatches) return false;
+      // If both have years, require matching year (within 1 year tolerance for release date differences)
+      if (incomingYear && m.year) {
+        return Math.abs(Number(m.year) - incomingYear) <= 1;
+      }
+      return true;
+    });
+
+    if (duplicateMatch) {
+      return res.status(409).json({
+        success: false,
+        duplicate: true,
+        existingId: duplicateMatch._id,
+        message: 'Bu yapım zaten listenizde mevcut.',
+      });
+    }
+
+    const effectiveStatus = status || 'plan_to_watch';
+    const safePersonalRating =
+      effectiveStatus === 'plan_to_watch' ? 0 : (personalRating !== undefined ? Number(personalRating) || 0 : 0);
 
     // Handle genre as array if passed as string
     let parsedGenre = genre;
@@ -1533,17 +2404,17 @@ router.post('/', async (req, res) => {
       director,
       cast: parsedCast || [],
       imdbRating: imdbRating !== undefined ? Number(imdbRating) : 0,
-      personalRating: personalRating !== undefined ? Number(personalRating) : 0,
+      personalRating: safePersonalRating,
       ratingHistory:
-        personalRating !== undefined && Number(personalRating) > 0
-          ? [{ rating: Number(personalRating), ratedAt: new Date() }]
+        safePersonalRating > 0
+          ? [{ rating: safePersonalRating, ratedAt: new Date() }]
           : [],
       posterUrl,
       backdropUrl: backdropUrl || '',
       trailerUrl,
       summary,
-      status: status || 'plan_to_watch',
-      watchedAt: status === 'watched' ? (req.body.watchedAt ? new Date(req.body.watchedAt) : new Date()) : null,
+      status: effectiveStatus,
+      watchedAt: effectiveStatus === 'watched' ? (req.body.watchedAt ? new Date(req.body.watchedAt) : new Date()) : null,
       seasons: seasons ? Number(seasons) : 1,
       episodes: episodes ? Number(episodes) : 1,
       currentSeason: currentSeason ? Number(currentSeason) : 1,
@@ -1873,4 +2744,5 @@ router.post('/:id/fetch-episodes', async (req, res) => {
   }
 });
 
+router.repairBrokenMediaArtworkInDb = repairBrokenMediaArtworkInDb;
 module.exports = router;

@@ -178,14 +178,28 @@ export function App() {
     return Array.from(new Set(items.map((i) => i.year).filter(Boolean)));
   }, [items]);
 
-  // Archive lookup to know whether a featured title is already saved
+  // Archive lookup to know whether a featured/discover title is already saved
+  // Matches by imdbId OR normalized title/originalTitle (strips parenthetical translations like "(Yıldızlararası)")
   const isInArchive = useCallback(
     (m) => {
       if (!m) return false;
-      const t = (m.title || '').toLowerCase().trim();
-      return items.some(
-        (i) => (m.imdbId && i.imdbId === m.imdbId) || (i.title || '').toLowerCase().trim() === t
-      );
+      const normalize = (s) =>
+        String(s || '')
+          .toLowerCase()
+          .replace(/\([^)]*\)/g, '')
+          .replace(/[^a-z0-9ğüşıöç]+/gi, ' ')
+          .trim();
+
+      const mTitle = normalize(m.title);
+      const mOrig = normalize(m.originalTitle);
+      return items.some((i) => {
+        if (m.imdbId && i.imdbId && m.imdbId === i.imdbId) return true;
+        const iTitle = normalize(i.title);
+        const iOrig = normalize(i.originalTitle);
+        if (mTitle && (iTitle === mTitle || iOrig === mTitle)) return true;
+        if (mOrig && (iTitle === mOrig || iOrig === mOrig)) return true;
+        return false;
+      });
     },
     [items]
   );
@@ -398,6 +412,7 @@ export function App() {
             cast: Array.isArray(media.cast) ? media.cast : [],
             imdbRating: Number(media.imdbRating) || 0,
             posterUrl: media.posterUrl || '',
+            backdropUrl: media.backdropUrl || '',
             trailerUrl: media.trailerUrl || '',
             summary: media.summary || '',
             seasons: media.seasons || 1,
@@ -491,7 +506,8 @@ export function App() {
         }
       }
     } catch (err) {
-      showToast('Kayıt işlemi sırasında hata oluştu.', 'error');
+      const msg = err?.response?.data?.message || 'Kayıt işlemi sırasında hata oluştu.';
+      showToast(msg, err?.response?.status === 409 ? 'info' : 'error');
     }
   };
 
@@ -889,6 +905,50 @@ export function App() {
             editItem={editingItem}
             onOpenEpisodeTracker={(item) => setEpisodeTrackerItem(item)}
             showToast={showToast}
+            archiveItems={items}
+            isInArchive={isInArchive}
+            onOpenDetail={handleOpenDetail}
+            onQuickAdd={async (robotItem) => {
+              if (isInArchive(robotItem)) {
+                showToast(`"${robotItem.title}" zaten arşivinde mevcut.`, 'info');
+                return;
+              }
+              try {
+                const targetStatus = robotItem.status || 'plan_to_watch';
+                const res = await mediaAPI.create({
+                  title: robotItem.title,
+                  originalTitle: robotItem.originalTitle || robotItem.title,
+                  imdbId: robotItem.imdbId || '',
+                  type: robotItem.type || 'movie',
+                  year: robotItem.year,
+                  director: robotItem.director || '',
+                  runtime: robotItem.runtime || '',
+                  country: robotItem.country || '',
+                  genre: Array.isArray(robotItem.genre) ? robotItem.genre : [],
+                  imdbRating: Number(robotItem.imdbRating) || 0,
+                  posterUrl: robotItem.posterUrl || '',
+                  backdropUrl: robotItem.backdropUrl || '',
+                  summary: robotItem.summary || '',
+                  status: targetStatus,
+                  isExternalData: true,
+                });
+                if (res.success) {
+                  showToast(
+                    targetStatus === 'plan_to_watch'
+                      ? `"${robotItem.title}" izleme listene eklendi!`
+                      : `"${robotItem.title}" arşivine eklendi!`,
+                    'success'
+                  );
+                  fetchMedia();
+                  fetchStats();
+                } else {
+                  showToast(res.message || 'Eklenirken hata oluştu.', 'error');
+                }
+              } catch (err) {
+                const msg = err?.response?.data?.message || 'Yapım eklenirken hata oluştu.';
+                showToast(msg, err?.response?.status === 409 ? 'info' : 'error');
+              }
+            }}
           />
 
           <CommandPalette

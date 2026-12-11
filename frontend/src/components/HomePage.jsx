@@ -292,6 +292,11 @@ const HomePage = ({
   const [isSpinning, setIsSpinning] = useState(false);
   const [advancingSeriesId, setAdvancingSeriesId] = useState(null);
 
+  // Dynamic Hero 5-slide showcase synced with contentMode ('all' | 'movie' | 'series')
+  const [heroSlides, setHeroSlides] = useState([]);
+  const [loadingHero, setLoadingHero] = useState(true);
+  const heroCacheRef = useRef({});
+
   // Dynamic Discover strips from live external API + Shuffle loading state
   const [discoverMovies, setDiscoverMovies] = useState([]);
   const [discoverSeries, setDiscoverSeries] = useState([]);
@@ -412,6 +417,42 @@ const HomePage = ({
   useEffect(() => {
     fetchDiscoverFeed();
   }, []);
+
+  // Fetch live 5-slide TMDB Hero whenever contentMode ('all' | 'movie' | 'series') changes
+  useEffect(() => {
+    let active = true;
+    const cached = heroCacheRef.current[contentMode];
+    if (Array.isArray(cached) && cached.length > 0) {
+      setHeroSlides(cached);
+      setLoadingHero(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    setLoadingHero(true);
+    mediaAPI
+      .getHero(contentMode)
+      .then((res) => {
+        if (!active) return;
+        if (res?.success && Array.isArray(res.slides) && res.slides.length > 0) {
+          heroCacheRef.current[contentMode] = res.slides;
+          setHeroSlides(res.slides);
+        } else {
+          setHeroSlides([]);
+        }
+      })
+      .catch(() => {
+        if (active) setHeroSlides([]);
+      })
+      .finally(() => {
+        if (active) setLoadingHero(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [contentMode]);
 
   // Silent one-time background repair for archive items missing posterUrl / backdropUrl
   useEffect(() => {
@@ -581,22 +622,34 @@ const HomePage = ({
     return list.slice(0, 12);
   }, [discoverSeries, items, topReviews]);
 
-  // Dynamic Hero Item respecting global contentMode ('all' | 'movie' | 'series')
-  const heroItem = useMemo(() => {
-    if (contentMode === 'movie') {
-      if (featured && featured.type !== 'series' && featured.posterUrl) return featured;
-      return { ...featuredMovies[0], __label: 'Haftanın Öne Çıkan Filmi' };
-    }
-    if (contentMode === 'series') {
-      if (featured && featured.type === 'series' && featured.posterUrl) return featured;
-      if (activeWatchingSeries[0]?.posterUrl) {
-        return { ...activeWatchingSeries[0], __label: 'İzlemeye Devam Ettiğin Dizi' };
-      }
-      return { ...trendingSeries[0], __label: 'Gündemdeki Dizi Vitrini' };
-    }
-    if (featured && featured.posterUrl) return featured;
-    return { ...(featuredMovies[0] || trendingSeries[0]), __label: 'Haftanın Öne Çıkanı · Vitrin' };
-  }, [contentMode, featured, featuredMovies, trendingSeries, activeWatchingSeries]);
+  // Active 5-slide Hero list respecting global contentMode ('all' | 'movie' | 'series')
+  const activeHeroSlides = useMemo(() => {
+    const validLive = (heroSlides || []).filter((s) => s && s.posterUrl && s.backdropUrl);
+    if (validLive.length > 0) return validLive.slice(0, 5);
+
+    const pool =
+      contentMode === 'movie'
+        ? featuredMovies
+        : contentMode === 'series'
+        ? trendingSeries
+        : [...featuredMovies.slice(0, 3), ...trendingSeries.slice(0, 2)];
+
+    const fallbackSlides = pool
+      .filter((i) => i && i.posterUrl && (i.backdropUrl || i.posterUrl))
+      .map((i) => ({ ...i, backdropUrl: i.backdropUrl || i.posterUrl }))
+      .slice(0, 5);
+
+    if (fallbackSlides.length > 0) return fallbackSlides;
+    if (featured && featured.posterUrl && featured.backdropUrl) return [featured];
+    return [];
+  }, [heroSlides, contentMode, featuredMovies, trendingSeries, featured]);
+
+  const heroModeLabel =
+    contentMode === 'movie'
+      ? 'Haftanın Trend Filmleri'
+      : contentMode === 'series'
+      ? 'Haftanın Trend Dizileri'
+      : 'Haftanın Trendleri · Vitrin';
 
   // Filtered Curated Collections
   const visibleCollections = useMemo(() => {
@@ -759,48 +812,47 @@ const HomePage = ({
     </section>
   );
 
+  const modeSwitcherCapsule = (
+    <div className="global-segmented-control" role="tablist" aria-label="İçerik türü modu">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={contentMode === 'all'}
+        className={`seg-btn ${contentMode === 'all' ? 'active' : ''}`}
+        onClick={() => setContentMode('all')}
+      >
+        <Layers size={14} strokeWidth={1.6} /> Tümü
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={contentMode === 'movie'}
+        className={`seg-btn ${contentMode === 'movie' ? 'active' : ''}`}
+        onClick={() => setContentMode('movie')}
+      >
+        <Film size={14} strokeWidth={1.6} /> Filmler
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={contentMode === 'series'}
+        className={`seg-btn ${contentMode === 'series' ? 'active' : ''}`}
+        onClick={() => setContentMode('series')}
+      >
+        <Tv size={14} strokeWidth={1.6} /> Diziler
+      </button>
+    </div>
+  );
+
   return (
     <div className="home-showcase">
-      {/* 1. GLOBAL MODE SWITCHER (Tümü | Filmler | Diziler) */}
-      <div className="home-mode-bar-wrap">
-        <div className="view-shell">
-          <div className="global-segmented-control" role="tablist" aria-label="İçerik türü modu">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={contentMode === 'all'}
-              className={`seg-btn ${contentMode === 'all' ? 'active' : ''}`}
-              onClick={() => setContentMode('all')}
-            >
-              <Layers size={14} strokeWidth={1.6} /> Tümü
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={contentMode === 'movie'}
-              className={`seg-btn ${contentMode === 'movie' ? 'active' : ''}`}
-              onClick={() => setContentMode('movie')}
-            >
-              <Film size={14} strokeWidth={1.6} /> Filmler
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={contentMode === 'series'}
-              className={`seg-btn ${contentMode === 'series' ? 'active' : ''}`}
-              onClick={() => setContentMode('series')}
-            >
-              <Tv size={14} strokeWidth={1.6} /> Diziler
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. SINEMATIK HERO (Filtered by contentMode) */}
+      {/* 1. SINEMATIK 5'Lİ HERO SLIDER (Doğrudan Navbar altında, yüzen mod seçici ile) */}
       <HeroSection
-        featured={heroItem}
-        label={heroItem?.__label || 'Haftanın Öne Çıkanı'}
-        inArchive={isInArchive(heroItem)}
+        slides={activeHeroSlides}
+        label={heroModeLabel}
+        isInArchive={isInArchive}
+        loading={loadingHero}
+        topOverlay={modeSwitcherCapsule}
         onOpenDetail={onOpenDetail}
         onAddToList={(m) =>
           onAddToArchive({

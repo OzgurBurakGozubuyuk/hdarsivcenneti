@@ -133,17 +133,27 @@ const MediaDetailPage = ({
 }) => {
   const { user } = useAuth();
 
-  // Find live synced copy in user's archive if it exists
+  // Find live synced copy in user's archive if it exists (strips parenthetical translations)
   const archiveMatch = useMemo(() => {
     if (!item) return null;
-    const t = (item.title || '').toLowerCase().trim();
+    const norm = (s) =>
+      String(s || '')
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, '')
+        .replace(/[^a-z0-9ğüşıöç]+/gi, ' ')
+        .trim();
+    const t = norm(item.title);
+    const o = norm(item.originalTitle);
     return (
-      allItems.find(
-        (m) =>
-          (item._id && m._id === item._id) ||
-          (item.imdbId && m.imdbId === item.imdbId) ||
-          (m.title || '').toLowerCase().trim() === t
-      ) || null
+      allItems.find((m) => {
+        if (item._id && m._id === item._id) return true;
+        if (item.imdbId && m.imdbId && m.imdbId === item.imdbId) return true;
+        const mt = norm(m.title);
+        const mo = norm(m.originalTitle);
+        if (t && (mt === t || mo === t)) return true;
+        if (o && (mt === o || mo === o)) return true;
+        return false;
+      }) || null
     );
   }, [item, allItems]);
 
