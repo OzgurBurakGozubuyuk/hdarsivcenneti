@@ -419,7 +419,7 @@ const ProfilePage = ({
       },
       {
         id: 'cinephile',
-        label: 'Sinefil',
+        label: 'Sinemasever',
         icon: Clapperboard,
         unlocked: completedItems.length >= 10,
         requirement: 'Toplam 10+ yapım bitir',
@@ -1327,7 +1327,7 @@ const ProfilePage = ({
                   className={`edit-modal-tab-btn ${connectionsModalTab === 'find' ? 'active' : ''}`}
                   onClick={() => setConnectionsModalTab('find')}
                 >
-                  Sinefil Bul
+                  Üye Bul
                 </button>
               </div>
 

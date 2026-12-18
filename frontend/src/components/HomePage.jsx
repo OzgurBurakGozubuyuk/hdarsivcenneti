@@ -18,12 +18,52 @@ import {
   UserPlus,
   UserCheck,
   MessageSquare,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { communityAPI, episodeAPI, mediaAPI, userAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import HeroSection from './HeroSection';
 import UserAvatar from './UserAvatar';
 import { hiResPoster, formatRating } from '../utils/poster';
+
+const GENRE_STRIP_PILLS = [
+  { key: 'bilim-kurgu', label: 'Bilim Kurgu' },
+  { key: 'gerilim', label: 'Gerilim' },
+  { key: 'dram', label: 'Dram' },
+  { key: 'aksiyon', label: 'Aksiyon' },
+  { key: 'suc', label: 'Suç' },
+  { key: 'animasyon', label: 'Animasyon' },
+  { key: 'korku', label: 'Korku' },
+  { key: 'kore', label: 'Kore Yapımları' },
+];
+
+const MOOD_ROBOT_PRESETS = [
+  {
+    id: 'scifi',
+    label: 'Beyin Yakan Bilim Kurgu',
+    preset: { type: 'movie', genres: ['Bilim Kurgu'], minRating: '7.5', sortBy: 'rating_desc' },
+  },
+  {
+    id: 'thriller',
+    label: 'Soluksuz Gerilim',
+    preset: { type: 'movie', genres: ['Gerilim'], minRating: '7.0', sortBy: 'popularity_desc' },
+  },
+  {
+    id: 'masterpieces',
+    label: '8.0+ Başyapıtlar',
+    preset: { type: 'movie', genres: [], minRating: '8.0', sortBy: 'rating_desc' },
+  },
+  {
+    id: 'series',
+    label: 'Sürükleyici Diziler',
+    preset: { type: 'series', genres: [], minRating: '7.5', sortBy: 'rating_desc' },
+  },
+  {
+    id: 'korean',
+    label: 'Kore Sineması',
+    preset: { type: 'movie', genres: [], language: 'ko', minRating: '7.5', sortBy: 'rating_desc' },
+  },
+];
 
 const CURATED_MOVIES_POOL = [
   {
@@ -278,6 +318,7 @@ const HomePage = ({
   onAddToArchive,
   onNavigate,
   onUpdateMedia,
+  onOpenFilmRobot,
   showToast,
 }) => {
   const { user, syncFollowing } = useAuth();
@@ -301,6 +342,19 @@ const HomePage = ({
   const [discoverMovies, setDiscoverMovies] = useState([]);
   const [discoverSeries, setDiscoverSeries] = useState([]);
   const [loadingDiscover, setLoadingDiscover] = useState(false);
+
+  // Additional TMDB Showcase strips (Top Rated Classics + Now Playing / Fresh + Interactive Genre Strip)
+  const [showcaseData, setShowcaseData] = useState({
+    topRatedMovies: [],
+    topRatedSeries: [],
+    nowPlayingMovies: [],
+    onTheAirSeries: [],
+  });
+  const [activeGenreKey, setActiveGenreKey] = useState('bilim-kurgu');
+  const [genreStripItems, setGenreStripItems] = useState([]);
+  const [loadingGenreStrip, setLoadingGenreStrip] = useState(false);
+  const genreCacheRef = useRef({});
+
   const [failedImages, setFailedImages] = useState(() => new Set());
   const repairedTriggeredRef = useRef(false);
 
@@ -375,6 +429,9 @@ const HomePage = ({
   const moviesScrollerRef = useRef(null);
   const seriesScrollerRef = useRef(null);
   const continueScrollerRef = useRef(null);
+  const topRatedScrollerRef = useRef(null);
+  const genreScrollerRef = useRef(null);
+  const nowPlayingScrollerRef = useRef(null);
 
   const markImageFailed = (imgKey, mediaId) => {
     setFailedImages((prev) => {
@@ -416,7 +473,52 @@ const HomePage = ({
 
   useEffect(() => {
     fetchDiscoverFeed();
+    mediaAPI
+      .getShowcase()
+      .then((res) => {
+        if (res?.success) {
+          setShowcaseData({
+            topRatedMovies: Array.isArray(res.topRatedMovies) ? res.topRatedMovies : [],
+            topRatedSeries: Array.isArray(res.topRatedSeries) ? res.topRatedSeries : [],
+            nowPlayingMovies: Array.isArray(res.nowPlayingMovies) ? res.nowPlayingMovies : [],
+            onTheAirSeries: Array.isArray(res.onTheAirSeries) ? res.onTheAirSeries : [],
+          });
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  // Interactive "Türe Göre Keşfet" strip synced with activeGenreKey & contentMode
+  useEffect(() => {
+    let mounted = true;
+    const cacheKey = `${contentMode}_${activeGenreKey}`;
+    if (Array.isArray(genreCacheRef.current[cacheKey]) && genreCacheRef.current[cacheKey].length > 0) {
+      setGenreStripItems(genreCacheRef.current[cacheKey]);
+      setLoadingGenreStrip(false);
+      return () => {
+        mounted = false;
+      };
+    }
+
+    setLoadingGenreStrip(true);
+    mediaAPI
+      .getGenreStrip(activeGenreKey, contentMode)
+      .then((res) => {
+        if (!mounted) return;
+        if (res?.success && Array.isArray(res.items)) {
+          genreCacheRef.current[cacheKey] = res.items;
+          setGenreStripItems(res.items);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setLoadingGenreStrip(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [activeGenreKey, contentMode]);
 
   // Fetch live 5-slide TMDB Hero whenever contentMode ('all' | 'movie' | 'series') changes
   useEffect(() => {
@@ -651,6 +753,66 @@ const HomePage = ({
       ? 'Haftanın Trend Dizileri'
       : 'Haftanın Trendleri · Vitrin';
 
+  // Top Rated Classics & Masterpieces strip (mode-aware)
+  const topRatedStrip = useMemo(() => {
+    const { topRatedMovies, topRatedSeries } = showcaseData;
+    const raw =
+      contentMode === 'movie'
+        ? topRatedMovies
+        : contentMode === 'series'
+        ? topRatedSeries
+        : (() => {
+            const out = [];
+            const max = Math.max(topRatedMovies.length, topRatedSeries.length);
+            for (let i = 0; i < max; i += 1) {
+              if (topRatedMovies[i]) out.push(topRatedMovies[i]);
+              if (topRatedSeries[i]) out.push(topRatedSeries[i]);
+            }
+            return out;
+          })();
+    const seen = new Set();
+    const list = [];
+    for (const item of raw) {
+      if (!item || !item.title || !item.posterUrl) continue;
+      const key = normalizeStripKey(item.title);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      list.push(item);
+      if (list.length >= 14) break;
+    }
+    return list;
+  }, [showcaseData, contentMode]);
+
+  // Now Playing & Fresh Releases strip (mode-aware)
+  const nowPlayingStrip = useMemo(() => {
+    const { nowPlayingMovies, onTheAirSeries } = showcaseData;
+    const raw =
+      contentMode === 'movie'
+        ? nowPlayingMovies
+        : contentMode === 'series'
+        ? onTheAirSeries
+        : (() => {
+            const out = [];
+            const max = Math.max(nowPlayingMovies.length, onTheAirSeries.length);
+            for (let i = 0; i < max; i += 1) {
+              if (nowPlayingMovies[i]) out.push(nowPlayingMovies[i]);
+              if (onTheAirSeries[i]) out.push(onTheAirSeries[i]);
+            }
+            return out;
+          })();
+    const seen = new Set();
+    const list = [];
+    for (const item of raw) {
+      if (!item || !item.title || !item.posterUrl) continue;
+      const key = normalizeStripKey(item.title);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      list.push(item);
+      if (list.length >= 14) break;
+    }
+    return list;
+  }, [showcaseData, contentMode]);
+
   // Filtered Curated Collections
   const visibleCollections = useMemo(() => {
     if (contentMode === 'all') return CURATED_COLLECTIONS;
@@ -795,7 +957,7 @@ const HomePage = ({
                 </div>
               </div>
               <div className="home-popular-meta">
-                <h3 className="home-popular-title">{item.title}</h3>
+                <h3 className="home-popular-title" title={item.title}>{item.title}</h3>
                 <div className="home-popular-sub mono">
                   <span>{item.year || '—'}</span>
                   {score && (
@@ -862,7 +1024,7 @@ const HomePage = ({
         }
       />
 
-      <div className="view-shell home-sections-stack">
+      <div className="view-shell home-wide-shell home-sections-stack">
         {/* 3. İZLEMEYE DEVAM ET (SADECE DİZİLER — Tümü ve Diziler modunda her zaman erişilebilir) */}
         {(contentMode === 'all' || contentMode === 'series') && (
           <section className="home-section">
@@ -987,6 +1149,149 @@ const HomePage = ({
         {(contentMode === 'all' || contentMode === 'series') &&
           renderPosterStrip('Gündemdeki Diziler', 'DİZİ SEÇKİSİ', trendingSeries, seriesScrollerRef, 'series')}
 
+        {/* 5.1. TÜM ZAMANLARIN EN İYİLERİ (KLASİKLER & BAŞYAPITLAR) */}
+        {topRatedStrip.length > 0 &&
+          renderPosterStrip(
+            contentMode === 'movie'
+              ? 'Tüm Zamanların En İyi Filmleri'
+              : contentMode === 'series'
+              ? 'Tüm Zamanların En İyi Dizileri'
+              : 'Tüm Zamanların En İyileri (Klasikler & Başyapıtlar)',
+            'BAŞYAPITLAR',
+            topRatedStrip,
+            topRatedScrollerRef,
+            'top-rated'
+          )}
+
+        {/* 5.2. TÜRE GÖRE KEŞFET (İNTERAKTİF ŞERİT) */}
+        <section className="home-section">
+          <div className="home-section-head home-genre-strip-head">
+            <div className="home-genre-title-row">
+              <div>
+                <span className="home-eyebrow mono">TÜRE GÖRE VİTRİN</span>
+                <h2 className="home-section-title">Türe Göre Keşfet</h2>
+              </div>
+              <div className="home-genre-pills-bar" role="tablist" aria-label="Tür seçici">
+                {GENRE_STRIP_PILLS.map((g) => (
+                  <button
+                    key={g.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeGenreKey === g.key}
+                    className={`home-genre-pill ${activeGenreKey === g.key ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveGenreKey(g.key);
+                      if (genreScrollerRef.current) {
+                        genreScrollerRef.current.scrollTo({ left: 0, behavior: 'smooth' });
+                      }
+                    }}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="home-scroll-controls">
+              <button
+                type="button"
+                className="home-scroll-arrow"
+                onClick={() => scrollTrack(genreScrollerRef, -1)}
+                aria-label="Sola kaydır"
+              >
+                <ChevronLeft size={18} strokeWidth={1.5} />
+              </button>
+              <button
+                type="button"
+                className="home-scroll-arrow"
+                onClick={() => scrollTrack(genreScrollerRef, 1)}
+                aria-label="Sağa kaydır"
+              >
+                <ChevronRight size={18} strokeWidth={1.5} />
+              </button>
+            </div>
+          </div>
+
+          {loadingGenreStrip && genreStripItems.length === 0 ? (
+            <div className="home-popular-track">
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="home-popular-card">
+                  <div className="home-popular-poster-wrap cine-shimmer" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="home-popular-track" ref={genreScrollerRef}>
+              {genreStripItems.map((item, idx) => {
+                const score = formatRating(item.personalRating) || formatRating(item.imdbRating);
+                const saved = isInArchive(item);
+                const imgKey = `genre-${activeGenreKey}-${item.imdbId || item._id || item.title}`;
+                const isBroken = !item.posterUrl || failedImages.has(imgKey);
+                return (
+                  <article
+                    key={`genre-${activeGenreKey}-${item.imdbId || item.title}-${idx}`}
+                    className="home-popular-card"
+                    onClick={() => onOpenDetail(item)}
+                    tabIndex={0}
+                    onKeyDown={(e) => e.key === 'Enter' && onOpenDetail(item)}
+                  >
+                    <div className="home-popular-poster-wrap">
+                      <span className="home-rank-badge mono">{String(idx + 1).padStart(2, '0')}</span>
+                      {!isBroken ? (
+                        <img
+                          src={hiResPoster(item.posterUrl, 'w500')}
+                          alt={item.title}
+                          loading="lazy"
+                          className="home-popular-poster"
+                          onError={() => markImageFailed(imgKey, item._id)}
+                        />
+                      ) : (
+                        <div className="poster-safe-fallback">
+                          {item.type === 'series' ? <Tv size={24} strokeWidth={1.4} /> : <Film size={24} strokeWidth={1.4} />}
+                          <span>{item.title}</span>
+                        </div>
+                      )}
+                      <div className="home-popular-overlay">
+                        <button
+                          type="button"
+                          className={`home-quick-add ${saved ? 'is-saved' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!saved) onAddToArchive(item);
+                          }}
+                          title={saved ? 'Arşivinde mevcut' : 'İzleme listesine ekle'}
+                        >
+                          {saved ? <Check size={14} strokeWidth={2} /> : <Plus size={14} strokeWidth={2} />}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="home-popular-meta">
+                      <h3 className="home-popular-title" title={item.title}>{item.title}</h3>
+                      <div className="home-popular-sub mono">
+                        <span>{item.year || '—'}</span>
+                        {score && (
+                          <span className="home-popular-rating">
+                            <Star size={11} fill="currentColor" strokeWidth={0} /> {score}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 5.3. YAKINDA & VİZYONDAKİLER */}
+        {nowPlayingStrip.length > 0 &&
+          renderPosterStrip(
+            contentMode === 'series' ? 'Yeni & Güncel Diziler' : 'Yakında & Vizyondakiler',
+            'GÜNCEL VİTRİN',
+            nowPlayingStrip,
+            nowPlayingScrollerRef,
+            'now-playing'
+          )}
+
         {/* 5.5. TAKİP ETTİKLERİNDEN SON HAREKETLER (SOSYAL NABIZ) */}
         {user && (
           <section className="home-section">
@@ -1099,7 +1404,7 @@ const HomePage = ({
               <div className="home-pulse-discover-box">
                 <div className="home-pulse-discover-head">
                   <p>
-                    Henüz kimseyi takip etmiyorsun — bu sinefilleri keşfet ve ne izlediklerini anında gör.
+                    Henüz kimseyi takip etmiyorsun — bu üyeleri keşfet ve ne izlediklerini anında gör.
                   </p>
                 </div>
                 <div className="home-pulse-suggest-grid">
@@ -1359,30 +1664,57 @@ const HomePage = ({
           )}
         </section>
 
-        {/* 8. "NE İZLESEM?" BANDI */}
+        {/* 8. MODUNA GÖRE FİLM ROBOTU BANDI */}
         <section className="home-section">
-          <div className="what-to-watch-band">
-            <div className="wtw-left">
-              <span className="home-eyebrow mono">
-                <Sparkles size={12} strokeWidth={1.5} style={{ display: 'inline', marginRight: 6 }} />
-                KARARSIZ MISIN?
-              </span>
-              <h2 className="wtw-title">Bu akşam ne izleyeceğine karar veremedin mi?</h2>
-              <p className="wtw-desc">
-                Tek tıkla izleme listenden veya arşivinden senin için rastgele bir yapım seçelim.
-              </p>
+          <div className="mood-robot-banner">
+            <div className="mood-robot-top">
+              <div className="mood-robot-copy">
+                <span className="mood-robot-eyebrow mono">
+                  <Sparkles size={13} strokeWidth={1.8} />
+                  MODUNA GÖRE FİLM ROBOTU
+                </span>
+                <h2 className="mood-robot-title">Bu akşam ne izleyeceğine karar veremedin mi?</h2>
+                <p className="mood-robot-desc">
+                  Ruh haline göre hızlı bir mod seç veya Film Robotu ile tür, yıl, dil ve puana göre nokta atışı yapım keşfet.
+                </p>
+              </div>
+
+              <div className="mood-robot-cta-group">
+                {onOpenFilmRobot && (
+                  <button
+                    type="button"
+                    className="cine-btn cine-btn-primary mood-robot-main-btn"
+                    onClick={() => onOpenFilmRobot(null)}
+                  >
+                    <SlidersHorizontal size={16} strokeWidth={2} />
+                    <span>Film Robotu&apos;nu Aç</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="cine-btn cine-btn-ghost mood-robot-shuffle-btn"
+                  onClick={handlePickRandom}
+                  disabled={isSpinning}
+                >
+                  <Shuffle size={15} strokeWidth={1.75} className={isSpinning ? 'wtw-spin' : ''} />
+                  <span>{randomPick ? 'Başka Öner' : 'Rastgele Seç'}</span>
+                </button>
+              </div>
             </div>
 
-            <div className="wtw-right">
-              <button
-                type="button"
-                className="cine-btn cine-btn-primary wtw-btn"
-                onClick={handlePickRandom}
-                disabled={isSpinning}
-              >
-                <Shuffle size={16} strokeWidth={1.75} className={isSpinning ? 'wtw-spin' : ''} />
-                {randomPick ? 'Başka Bir Yapım Öner' : 'Bana Bir Yapım Öner'}
-              </button>
+            <div className="mood-robot-pills">
+              {MOOD_ROBOT_PRESETS.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="mood-robot-pill"
+                  onClick={() => (onOpenFilmRobot ? onOpenFilmRobot(m.preset) : handlePickRandom())}
+                >
+                  <Sparkles size={13} strokeWidth={1.7} />
+                  <span>{m.label}</span>
+                  <ArrowRight size={13} strokeWidth={1.7} className="mood-pill-arrow" />
+                </button>
+              ))}
             </div>
           </div>
 

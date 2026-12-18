@@ -91,8 +91,11 @@ const FilmRobotPanel = ({
   onQuickAdd,
   onOpenDetail,
   onCloseModal,
+  initialPreset = null,
 }) => {
-  const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  const [filters, setFilters] = useState(() =>
+    initialPreset ? { ...DEFAULT_FILTERS, ...initialPreset } : DEFAULT_FILTERS
+  );
   const [openMenu, setOpenMenu] = useState(null);
   const [results, setResults] = useState([]);
   const [page, setPage] = useState(1);
@@ -170,10 +173,12 @@ const FilmRobotPanel = ({
     }
   }, []);
 
-  // Initial load when Film Robotu opens
+  // Initial load when Film Robotu opens (respects optional initialPreset)
   useEffect(() => {
-    fetchDiscover(DEFAULT_FILTERS, 1, false);
-  }, [fetchDiscover]);
+    const startFilters = initialPreset ? { ...DEFAULT_FILTERS, ...initialPreset } : DEFAULT_FILTERS;
+    setFilters(startFilters);
+    fetchDiscover(startFilters, 1, false);
+  }, [fetchDiscover, initialPreset]);
 
   const toggleGenre = (genre) => {
     setFilters((prev) => {

@@ -109,6 +109,14 @@ export const mediaAPI = {
     const res = await apiClient.get('/media/hero', { params: { mode } });
     return res.data;
   },
+  getShowcase: async () => {
+    const res = await apiClient.get('/media/showcase');
+    return res.data;
+  },
+  getGenreStrip: async (genre = 'bilim-kurgu', mode = 'all') => {
+    const res = await apiClient.get('/media/genre-strip', { params: { genre, mode } });
+    return res.data;
+  },
   getSimilar: async (params = {}) => {
     const res = await apiClient.get('/media/similar', { params });
     return res.data;

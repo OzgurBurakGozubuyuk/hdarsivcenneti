@@ -1476,6 +1476,10 @@ function mapTmdbItemToMedia(item, kind, enOverviewMap = null) {
   };
 }
 
+// Exclude Talk (10767), News (10763), and Soap (10766) from all TV fiction strips
+const EXCLUDED_TV_GENRE_IDS = '10767,10763,10766';
+const EXCLUDED_TV_GENRE_SET = new Set([10767, 10763, 10766]);
+
 async function fetchTmdbListWithEnFallback(path, kind, extraParams = {}) {
   const [trRes, enRes] = await Promise.all([
     fetch(buildTmdbUrl(path, { language: 'tr-TR', ...extraParams }), getTmdbFetchOptions()).catch(() => null),
@@ -1504,7 +1508,11 @@ async function fetchTmdbListWithEnFallback(path, kind, extraParams = {}) {
     .filter((it) => {
       if (!it || !it.id) return false;
       const resolvedKind = kind === 'all' ? it.media_type : kind;
-      return resolvedKind === 'movie' || resolvedKind === 'tv';
+      if (resolvedKind !== 'movie' && resolvedKind !== 'tv') return false;
+      if (resolvedKind === 'tv' && Array.isArray(it.genre_ids)) {
+        if (it.genre_ids.some((gid) => EXCLUDED_TV_GENRE_SET.has(gid))) return false;
+      }
+      return true;
     })
     .map((it) => {
       const resolvedKind = kind === 'all' ? it.media_type : kind;
@@ -1595,10 +1603,16 @@ async function loadDiscoverSeriesPool() {
   if (hasTmdbCredentials()) {
     try {
       const [popularList, topRatedList] = await Promise.all([
-        fetchTmdbListWithEnFallback('/tv/popular', 'tv', { page: 1 }),
+        fetchTmdbListWithEnFallback('/discover/tv', 'tv', {
+          page: 1,
+          sort_by: 'popularity.desc',
+          without_genres: EXCLUDED_TV_GENRE_IDS,
+          'vote_count.gte': 120,
+          include_adult: 'false',
+        }),
         fetchTmdbListWithEnFallback('/tv/top_rated', 'tv', { page: 1 }),
       ]);
-      // Interleave popular & top-rated for rich diversity
+      // Interleave popular & top-rated fiction series for rich diversity
       const maxLen = Math.max(popularList.length, topRatedList.length);
       for (let i = 0; i < maxLen; i += 1) {
         if (popularList[i]) pushUnique(popularList[i]);
@@ -1790,6 +1804,170 @@ router.get('/hero', async (req, res) => {
     });
   } catch (error) {
     res.json({ success: false, slides: [], message: error.message });
+  }
+});
+
+// Cached HomePage Showcase Strips (Top Rated Classics + Now Playing / Fresh Releases)
+const SHOWCASE_CACHE_TTL_MS = 30 * 60 * 1000;
+const showcaseCache = {
+  data: null,
+  fetchedAt: 0,
+};
+const genreStripCache = new Map();
+
+const GENRE_STRIP_CONFIG = {
+  'bilim-kurgu': { movieGenre: '878', tvGenre: '10765' },
+  gerilim: { movieGenre: '53', tvGenre: '9648' },
+  dram: { movieGenre: '18', tvGenre: '18' },
+  aksiyon: { movieGenre: '28', tvGenre: '10759' },
+  suc: { movieGenre: '80', tvGenre: '80' },
+  animasyon: { movieGenre: '16', tvGenre: '16' },
+  korku: { movieGenre: '27', tvGenre: '9648' },
+  kore: { language: 'ko' },
+};
+
+function dedupValidMediaList(list, maxCount = 16) {
+  const seen = new Set();
+  const out = [];
+  for (const item of list || []) {
+    if (!item || !item.title || !isValidImageUrl(item.posterUrl)) continue;
+    const idKey = item.imdbId || '';
+    const titleKey = normalizeTitleKey(item.title);
+    if ((idKey && seen.has(idKey)) || (titleKey && seen.has(titleKey))) continue;
+    if (idKey) seen.add(idKey);
+    if (titleKey) seen.add(titleKey);
+    out.push(item);
+    if (out.length >= maxCount) break;
+  }
+  return out;
+}
+
+// GET: Extra HomePage TMDB Showcase Strips (Top Rated + Now Playing / Fresh Series)
+router.get('/showcase', async (req, res) => {
+  try {
+    if (showcaseCache.data && Date.now() - showcaseCache.fetchedAt < SHOWCASE_CACHE_TTL_MS) {
+      return res.json({ success: true, ...showcaseCache.data });
+    }
+
+    let topRatedMovies = [];
+    let topRatedSeries = [];
+    let nowPlayingMovies = [];
+    let onTheAirSeries = [];
+
+    if (hasTmdbCredentials()) {
+      const [trMovies, trSeries, npMovies, freshSeries] = await Promise.all([
+        fetchTmdbListWithEnFallback('/movie/top_rated', 'movie', { page: 1 }).catch(() => []),
+        fetchTmdbListWithEnFallback('/tv/top_rated', 'tv', { page: 1 }).catch(() => []),
+        fetchTmdbListWithEnFallback('/movie/now_playing', 'movie', { page: 1 }).catch(() => []),
+        fetchTmdbListWithEnFallback('/discover/tv', 'tv', {
+          page: 1,
+          sort_by: 'popularity.desc',
+          without_genres: EXCLUDED_TV_GENRE_IDS,
+          'first_air_date.gte': '2024-01-01',
+          'vote_count.gte': 40,
+          include_adult: 'false',
+        }).catch(() => []),
+      ]);
+
+      topRatedMovies = dedupValidMediaList(trMovies, 16);
+      topRatedSeries = dedupValidMediaList(trSeries, 16);
+      nowPlayingMovies = dedupValidMediaList(npMovies, 16);
+      onTheAirSeries = dedupValidMediaList(freshSeries, 16);
+    }
+
+    const payload = {
+      topRatedMovies,
+      topRatedSeries,
+      nowPlayingMovies,
+      onTheAirSeries,
+    };
+
+    if (
+      topRatedMovies.length > 0 ||
+      topRatedSeries.length > 0 ||
+      nowPlayingMovies.length > 0 ||
+      onTheAirSeries.length > 0
+    ) {
+      showcaseCache.data = payload;
+      showcaseCache.fetchedAt = Date.now();
+    }
+
+    res.json({ success: true, ...payload });
+  } catch (error) {
+    res.json({
+      success: false,
+      topRatedMovies: [],
+      topRatedSeries: [],
+      nowPlayingMovies: [],
+      onTheAirSeries: [],
+      message: error.message,
+    });
+  }
+});
+
+// GET: Interactive Genre Discovery Strip (?genre=bilim-kurgu&mode=all|movie|series)
+router.get('/genre-strip', async (req, res) => {
+  try {
+    const genreKey = String(req.query.genre || 'bilim-kurgu').toLowerCase().trim();
+    const mode = String(req.query.mode || 'all').toLowerCase().trim();
+    const normalizedMode = mode === 'movie' || mode === 'series' ? mode : 'all';
+    const cfg = GENRE_STRIP_CONFIG[genreKey] || GENRE_STRIP_CONFIG['bilim-kurgu'];
+    const cacheKey = `${normalizedMode}_${genreKey}`;
+
+    const cached = genreStripCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < SHOWCASE_CACHE_TTL_MS) {
+      return res.json({ success: true, genre: genreKey, mode: normalizedMode, items: cached.items });
+    }
+
+    let items = [];
+    if (hasTmdbCredentials()) {
+      const movieParams = {
+        page: 1,
+        sort_by: 'vote_average.desc',
+        'vote_count.gte': cfg.language ? 250 : 600,
+        include_adult: 'false',
+      };
+      if (cfg.movieGenre) movieParams.with_genres = cfg.movieGenre;
+      if (cfg.language) movieParams.with_original_language = cfg.language;
+
+      const tvParams = {
+        page: 1,
+        sort_by: 'vote_average.desc',
+        without_genres: EXCLUDED_TV_GENRE_IDS,
+        'vote_count.gte': cfg.language ? 120 : 300,
+        include_adult: 'false',
+      };
+      if (cfg.tvGenre) tvParams.with_genres = cfg.tvGenre;
+      if (cfg.language) tvParams.with_original_language = cfg.language;
+
+      if (normalizedMode === 'movie') {
+        const movies = await fetchTmdbListWithEnFallback('/discover/movie', 'movie', movieParams).catch(() => []);
+        items = dedupValidMediaList(movies, 14);
+      } else if (normalizedMode === 'series') {
+        const series = await fetchTmdbListWithEnFallback('/discover/tv', 'tv', tvParams).catch(() => []);
+        items = dedupValidMediaList(series, 14);
+      } else {
+        const [movies, series] = await Promise.all([
+          fetchTmdbListWithEnFallback('/discover/movie', 'movie', movieParams).catch(() => []),
+          fetchTmdbListWithEnFallback('/discover/tv', 'tv', tvParams).catch(() => []),
+        ]);
+        const interleaved = [];
+        const maxLen = Math.max(movies.length, series.length);
+        for (let i = 0; i < maxLen; i += 1) {
+          if (movies[i]) interleaved.push(movies[i]);
+          if (series[i]) interleaved.push(series[i]);
+        }
+        items = dedupValidMediaList(interleaved, 14);
+      }
+    }
+
+    if (items.length > 0) {
+      genreStripCache.set(cacheKey, { items, fetchedAt: Date.now() });
+    }
+
+    res.json({ success: true, genre: genreKey, mode: normalizedMode, items });
+  } catch (error) {
+    res.json({ success: false, items: [], message: error.message });
   }
 });
 

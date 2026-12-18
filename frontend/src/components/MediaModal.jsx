@@ -51,6 +51,8 @@ const MediaModal = ({
   isInArchive,
   onOpenDetail,
   onQuickAdd,
+  initialMode = 'search',
+  initialRobotPreset = null,
 }) => {
   const isEdit = !!editItem;
   const [editModalTab, setEditModalTab] = useState('community'); // 'community' | 'notebook'
@@ -171,8 +173,8 @@ const MediaModal = ({
     setSearchMessage('');
     setHoverRating(0);
     setEditModalTab('community');
-    setAddModeTab('search');
-  }, [editItem, isOpen]);
+    setAddModeTab(!editItem && initialMode === 'robot' ? 'robot' : 'search');
+  }, [editItem, isOpen, initialMode]);
 
   const toggleMoodTag = (tag) => {
     setFormData((prev) => {
@@ -438,6 +440,7 @@ const MediaModal = ({
               onQuickAdd={onQuickAdd}
               onOpenDetail={onOpenDetail}
               onCloseModal={onClose}
+              initialPreset={initialRobotPreset}
             />
           </div>
         ) : (

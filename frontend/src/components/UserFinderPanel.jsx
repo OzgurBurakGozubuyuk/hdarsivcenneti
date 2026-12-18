@@ -9,8 +9,9 @@ const UserFinderPanel = ({
   onFollowChanged,
   showToast,
   compact = false,
-  title = 'Sinefil Bul / Kullanıcı Ekle',
-  limit = 8,
+  title = 'Üye Bul / Kullanıcı Ekle',
+  limit = 5,
+  compatMap = {},
 }) => {
   const { user, syncFollowing } = useAuth();
   const [query, setQuery] = useState('');
@@ -109,7 +110,7 @@ const UserFinderPanel = ({
       </div>
 
       <div className="user-finder-subhead mono">
-        {query.trim() ? `ARAMA SONUÇLARI (${results.length})` : 'ÖNERİLEN SİNEFİLLER'}
+        {query.trim() ? `ARAMA SONUÇLARI (${results.length})` : 'ÖNERİLEN ÜYELER'}
       </div>
 
       <div className="user-finder-list">
@@ -122,13 +123,19 @@ const UserFinderPanel = ({
         ) : (
           results.map((u) => {
             const isFol = followingSet.has(String(u._id)) || u.isFollowing;
+            const compatScore = compatMap?.[u._id]?.matchScore || 0;
             return (
               <div key={u._id} className="user-finder-row">
-                <UserAvatar user={u} size="sm" />
+                <div className="uf-avatar-slot">
+                  <UserAvatar user={u} size="md" />
+                </div>
                 <div className="user-finder-info">
-                  <strong>{u.username}</strong>
+                  <strong title={u.username}>{u.username}</strong>
                   <span className="mono">
-                    {u.mediaCount || 0} yapım · {u.reviewCount || 0} inceleme
+                    {u.mediaCount || 0} yapım
+                    {compatScore > 0
+                      ? ` · %${compatScore} uyum`
+                      : ` · ${u.reviewCount || 0} inceleme`}
                   </span>
                 </div>
                 <div className="user-finder-actions">
@@ -139,8 +146,8 @@ const UserFinderPanel = ({
                     onClick={() => handleToggleFollow(u)}
                     title={isFol ? 'Takipten çık' : 'Takip et'}
                   >
-                    {isFol ? <UserCheck size={13} /> : <UserPlus size={13} />}
-                    <span>{isFol ? 'Takip Ediliyor' : 'Takip Et'}</span>
+                    {isFol ? <UserCheck size={12} /> : <UserPlus size={12} />}
+                    <span>{isFol ? 'Takipte' : 'Takip Et'}</span>
                   </button>
                   {onOpenChatWithUser && (
                     <button

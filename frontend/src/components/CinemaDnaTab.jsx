@@ -75,7 +75,7 @@ const CinemaDnaTab = ({ items = [] }) => {
     let personaDesc = 'Puan verdikçe eleştirmen karakterin burada şekillenir.';
     if (ratedCount > 0) {
       if (avgRating >= 8.5) {
-        personaTitle = 'Cömert Sinefil';
+        personaTitle = 'Cömert İzleyici';
         personaDesc = 'İzlediğin yapımlarda güzelliği yakalamayı biliyorsun; yüksek puanlarınla cömertsin.';
       } else if (avgRating >= 7.0) {
         personaTitle = 'Dengeli İzleyici';

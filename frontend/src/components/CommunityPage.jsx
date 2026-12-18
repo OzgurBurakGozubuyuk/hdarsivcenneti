@@ -79,6 +79,7 @@ const CommunityPage = ({
   const [discussionComments, setDiscussionComments] = useState([]);
   const [discussionInput, setDiscussionInput] = useState('');
   const [postingComment, setPostingComment] = useState(false);
+  const [showAllDiscussion, setShowAllDiscussion] = useState(false);
 
   // User-to-User Taste Compatibility (% Match) state
   const [compatMap, setCompatMap] = useState({});
@@ -399,123 +400,184 @@ const CommunityPage = ({
     }
   };
 
+  const visibleDiscussionComments = useMemo(() => {
+    if (showAllDiscussion) return discussionComments;
+    return discussionComments.slice(0, 2);
+  }, [discussionComments, showAllDiscussion]);
+
   return (
-    <div className="community-wrapper">
-      {/* Top Header */}
-      <div className="community-top-bar">
-        <div>
-          <div className="community-badge-tag mono">SİNEMA & DİZİ TOPLULUĞU</div>
-          <h1 className="community-heading">Haftanın En İyileri & Topluluk</h1>
-          <p className="community-subheading">
-            Üyelerin paylaştığı güncel incelemeler, haftanın tartışması ve en aktif eleştirmenler
-          </p>
+    <div className="community-wrapper comm-v2">
+      {/* 1. COMPACT EDITORIAL HEADER + INLINE SUMMARY METRICS */}
+      <header className="comm-v2-header">
+        <div className="comm-v2-header-left">
+          <div className="comm-v2-eyebrow mono">SİNEMA & DİZİ TOPLULUĞU</div>
+          <h1 className="comm-v2-title">Haftanın En İyileri & Topluluk</h1>
+          <div className="comm-v2-metrics mono" aria-label="Topluluk özeti">
+            <span>
+              <strong>{reviews.length}</strong> İnceleme
+            </span>
+            <span className="comm-dot" aria-hidden="true">·</span>
+            <span>
+              <strong>{reviewers.length}</strong> Eleştirmen
+            </span>
+            <span className="comm-dot" aria-hidden="true">·</span>
+            <span>
+              <strong>{totalLikesCalculated}</strong> Beğeni
+            </span>
+            <span className="comm-dot" aria-hidden="true">·</span>
+            <span>
+              <strong>{discussionComments.length}</strong> Yanıt
+            </span>
+          </div>
         </div>
 
-        <div className="community-top-actions">
+        <div className="comm-v2-header-actions">
           <button
             type="button"
-            className="cine-btn cine-btn-ghost"
+            className="comm-ghost-btn"
             onClick={handleSeedCommunity}
             title="Örnek topluluk eleştirmenlerini ve yorumlarını yenile"
           >
-            <Sparkles size={14} strokeWidth={1.5} /> Örnekleri Yenile
+            <Sparkles size={14} strokeWidth={1.6} />
+            <span>Örnekleri Yenile</span>
           </button>
-          <button type="button" className="cine-btn cine-btn-ghost" onClick={onClose}>
-            <ArrowLeft size={14} strokeWidth={1.5} /> Geri Dön
+          <button type="button" className="comm-ghost-btn" onClick={onClose}>
+            <ArrowLeft size={14} strokeWidth={1.6} />
+            <span>Geri Dön</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Single-row Boxless Editorial Summary Ribbon */}
-      <div className="cine-summary-ribbon">
-        <div className="ribbon-metric">
-          <span className="ribbon-val mono">{reviews.length}</span>
-          <span className="ribbon-lbl">Aktif İnceleme</span>
-        </div>
-        <div className="ribbon-metric">
-          <span className="ribbon-val mono accent">{reviewers.length}</span>
-          <span className="ribbon-lbl">Topluluk Eleştirmeni</span>
-        </div>
-        <div className="ribbon-metric">
-          <span className="ribbon-val mono gold">{totalLikesCalculated}</span>
-          <span className="ribbon-lbl">Toplam Beğeni</span>
-        </div>
-        <div className="ribbon-metric">
-          <span className="ribbon-val mono info">{discussionComments.length}</span>
-          <span className="ribbon-lbl">Tartışma Yanıtı</span>
-        </div>
-      </div>
-
-      {/* Prominent Global Filter Bar: Tüm İncelemeler | Takip Ettiklerim | Film İncelemeleri | Dizi & Bölüm Yorumları */}
-      <div className="community-global-mode-row">
-        <div className="global-segmented-control" role="tablist" aria-label="İnceleme kategorisi">
+      {/* 2. SINGLE UNIFIED CONTROL BAR (Tabs left + Search / Sort / Spoiler toggle right) */}
+      <div className="comm-unified-bar">
+        <div className="comm-unified-tabs" role="tablist" aria-label="İnceleme kategorisi">
           <button
             type="button"
             role="tab"
             aria-selected={mediaFilter === 'all'}
-            className={`seg-btn ${mediaFilter === 'all' ? 'active' : ''}`}
+            className={`comm-utab ${mediaFilter === 'all' ? 'active' : ''}`}
             onClick={() => setMediaFilter('all')}
           >
-            Tüm İncelemeler
+            Tümü
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={mediaFilter === 'following'}
-            className={`seg-btn ${mediaFilter === 'following' ? 'active' : ''}`}
+            className={`comm-utab ${mediaFilter === 'following' ? 'active' : ''}`}
             onClick={() => setMediaFilter('following')}
           >
-            <Users size={14} strokeWidth={1.6} /> Takip Ettiklerim
+            <Users size={13} strokeWidth={1.7} />
+            <span>Takip Ettiklerim</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={mediaFilter === 'movie'}
-            className={`seg-btn ${mediaFilter === 'movie' ? 'active' : ''}`}
+            className={`comm-utab ${mediaFilter === 'movie' ? 'active' : ''}`}
             onClick={() => setMediaFilter('movie')}
           >
-            <Film size={14} strokeWidth={1.6} /> Film İncelemeleri
+            <Film size={13} strokeWidth={1.7} />
+            <span>Filmler</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={mediaFilter === 'series'}
-            className={`seg-btn ${mediaFilter === 'series' ? 'active' : ''}`}
+            className={`comm-utab ${mediaFilter === 'series' ? 'active' : ''}`}
             onClick={() => setMediaFilter('series')}
           >
-            <Tv size={14} strokeWidth={1.6} /> Dizi & Bölüm Yorumları
+            <Tv size={13} strokeWidth={1.7} />
+            <span>Diziler</span>
+          </button>
+        </div>
+
+        <div className="comm-unified-right">
+          <div className="comm-v2-search">
+            <Search size={14} className="comm-v2-search-icon" />
+            <input
+              type="text"
+              placeholder="İnceleme, film veya yazar ara..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="comm-v2-search-input"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="comm-v2-search-clear"
+                onClick={() => setSearchQuery('')}
+                aria-label="Aramayı temizle"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+
+          <div className="comm-v2-sort-wrap">
+            {sortTab === 'most_liked' ? (
+              <Flame size={13} className="comm-v2-sort-icon" />
+            ) : (
+              <Clock size={13} className="comm-v2-sort-icon" />
+            )}
+            <select
+              className="comm-v2-sort-select"
+              value={sortTab}
+              onChange={(e) => setSortTab(e.target.value)}
+              aria-label="İnceleme sıralaması"
+            >
+              <option value="most_liked">En Çok Beğenilen</option>
+              <option value="newest">En Yeni</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={hideSpoilers}
+            className={`comm-v2-spoiler-toggle ${hideSpoilers ? 'is-on' : ''}`}
+            onClick={() => {
+              setHideSpoilers((prev) => !prev);
+              setRevealedSpoilers(new Set());
+            }}
+            title="İnceleme metinlerini bulanıklaştırarak spoiler koruması aç/kapat"
+          >
+            {hideSpoilers ? <EyeOff size={13} strokeWidth={1.7} /> : <Eye size={13} strokeWidth={1.7} />}
+            <span>Spoiler Gizle</span>
+            <span className="comm-switch-track" aria-hidden="true">
+              <span className="comm-switch-thumb" />
+            </span>
           </button>
         </div>
       </div>
 
       {/* =======================================================
-          2-COLUMN LIVE COMMUNITY LAYOUT (70% Main + 30% Sidebar)
+          12-COLUMN BALANCED COMMUNITY GRID (8 Main + 4 Sticky Sidebar)
          ======================================================= */}
-      <div className="community-two-col">
-        {/* LEFT MAIN COLUMN (70%) */}
-        <main className="community-main-col">
-          {/* 1. HAFTANIN TARTIŞMASI KARTI */}
-          <section className="discussion-card">
-            <div className="discussion-head">
-              <div>
-                <span className="discussion-eyebrow mono">
-                  <MessageSquare size={12} strokeWidth={1.75} /> {discussionTopic.eyebrow}
+      <div className="comm-v2-grid">
+        {/* LEFT MAIN COLUMN (lg:col-span-8) */}
+        <main className="comm-v2-main">
+          {/* 3. HAFTANIN TARTIŞMASI — MAGAZINE FEATURE CARD */}
+          <section className="comm-v2-discussion">
+            <div className="comm-v2-disc-head">
+              <div className="comm-v2-disc-head-text">
+                <span className="comm-v2-disc-eyebrow mono">
+                  <MessageSquare size={12} strokeWidth={1.8} /> {discussionTopic.eyebrow}
                 </span>
-                <h2 className="discussion-question">{discussionTopic.question}</h2>
+                <h2 className="comm-v2-disc-question">{discussionTopic.question}</h2>
                 {discussionTopic.subtitle && (
-                  <p className="discussion-sub">{discussionTopic.subtitle}</p>
+                  <p className="comm-v2-disc-sub">{discussionTopic.subtitle}</p>
                 )}
               </div>
-              <span className="discussion-count-pill mono">
+              <span className="comm-v2-disc-count mono">
                 {discussionComments.length} yanıt
               </span>
             </div>
 
-            {/* Quick Reply Form */}
-            <form className="discussion-form" onSubmit={handlePostDiscussion}>
+            <form className="comm-v2-disc-form" onSubmit={handlePostDiscussion}>
               <input
                 type="text"
-                className="discussion-input"
+                className="comm-v2-disc-input"
                 placeholder="Senin favori final sahnen hangisi? Kısa cevabını paylaş..."
                 value={discussionInput}
                 onChange={(e) => setDiscussionInput(e.target.value)}
@@ -523,141 +585,67 @@ const CommunityPage = ({
               />
               <button
                 type="submit"
-                className="cine-btn cine-btn-primary discussion-submit-btn"
+                className="comm-v2-disc-submit"
                 disabled={postingComment || !discussionInput.trim()}
               >
-                <Send size={14} strokeWidth={1.75} />
+                <Send size={13} strokeWidth={1.8} />
                 <span>{postingComment ? 'Gönderiliyor...' : 'Yanıtla'}</span>
               </button>
             </form>
 
-            {/* Replies List */}
-            <div className="discussion-replies">
+            <div className="comm-v2-disc-replies">
               {discussionComments.length === 0 ? (
-                <p className="discussion-empty">
+                <p className="comm-v2-disc-empty">
                   Henüz yanıt yok. İlk görüşü paylaşarak tartışmayı sen başlat!
                 </p>
               ) : (
-                discussionComments.map((c) => {
-                  const isMine = user && c.user && c.user._id === user._id;
-                  return (
-                    <div key={c._id} className="discussion-reply-item">
-                      <UserAvatar user={c.user} size="sm" />
-                      <div className="discussion-reply-body">
-                        <div className="discussion-reply-meta">
-                          <span className="discussion-reply-author">
-                            {c.user?.username || 'Üye'}
-                            {isMine && <em className="discussion-you"> (Sen)</em>}
-                          </span>
-                          <span className="discussion-reply-date mono">
-                            {formatDate(c.createdAt)}
-                          </span>
+                <>
+                  {visibleDiscussionComments.map((c) => {
+                    const isMine = user && c.user && c.user._id === user._id;
+                    return (
+                      <div key={c._id} className="comm-v2-disc-reply">
+                        <UserAvatar user={c.user} size="sm" />
+                        <div className="comm-v2-disc-reply-body">
+                          <div className="comm-v2-disc-reply-meta">
+                            <span className="comm-v2-disc-author">
+                              {c.user?.username || 'Üye'}
+                              {isMine && <em className="discussion-you"> (Sen)</em>}
+                            </span>
+                            <span className="comm-v2-disc-date mono">
+                              {formatDate(c.createdAt)}
+                            </span>
+                          </div>
+                          <p className="comm-v2-disc-text">{c.content}</p>
                         </div>
-                        <p className="discussion-reply-text">{c.content}</p>
+                        {isMine && (
+                          <button
+                            type="button"
+                            className="discussion-delete-btn"
+                            onClick={() => handleDeleteDiscussion(c._id)}
+                            title="Yanıtı sil"
+                          >
+                            <Trash2 size={13} strokeWidth={1.5} />
+                          </button>
+                        )}
                       </div>
-                      {isMine && (
-                        <button
-                          type="button"
-                          className="discussion-delete-btn"
-                          onClick={() => handleDeleteDiscussion(c._id)}
-                          title="Yanıtı sil"
-                        >
-                          <Trash2 size={13} strokeWidth={1.5} />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })
+                    );
+                  })}
+
+                  {discussionComments.length > 2 && (
+                    <button
+                      type="button"
+                      className="comm-v2-disc-more-btn"
+                      onClick={() => setShowAllDiscussion((prev) => !prev)}
+                    >
+                      {showAllDiscussion
+                        ? 'Daha az göster'
+                        : `Tüm yanıtları gör (${discussionComments.length})`}
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </section>
-
-          {/* 2. İNCELEME AKIŞI FİLTRE ÇUBUĞU */}
-          <div className="community-feed-toolbar">
-            <div className="community-filter-tabs">
-              <button
-                type="button"
-                className={`comm-tab-pill ${sortTab === 'most_liked' ? 'active' : ''}`}
-                onClick={() => setSortTab('most_liked')}
-              >
-                <Flame size={14} strokeWidth={1.5} /> En Çok Beğenilen
-              </button>
-              <button
-                type="button"
-                className={`comm-tab-pill ${sortTab === 'newest' ? 'active' : ''}`}
-                onClick={() => setSortTab('newest')}
-              >
-                <Clock size={14} strokeWidth={1.5} /> En Yeni
-              </button>
-              <button
-                type="button"
-                className={`comm-tab-pill spoiler-toggle ${hideSpoilers ? 'active-spoiler' : ''}`}
-                onClick={() => {
-                  setHideSpoilers((prev) => !prev);
-                  setRevealedSpoilers(new Set());
-                }}
-                title="İnceleme metinlerini bulanıklaştırarak spoiler koruması aç/kapat"
-              >
-                {hideSpoilers ? (
-                  <>
-                    <EyeOff size={14} strokeWidth={1.5} /> Spoiler Gizli
-                  </>
-                ) : (
-                  <>
-                    <Eye size={14} strokeWidth={1.5} /> Spoiler Gizle
-                  </>
-                )}
-              </button>
-            </div>
-
-            <div className="community-feed-right-controls">
-              <div className="comm-type-switch">
-                <button
-                  type="button"
-                  className={mediaFilter === 'all' ? 'active' : ''}
-                  onClick={() => setMediaFilter('all')}
-                >
-                  Tümü
-                </button>
-                <button
-                  type="button"
-                  className={mediaFilter === 'movie' ? 'active' : ''}
-                  onClick={() => setMediaFilter('movie')}
-                  title="Sadece Filmler"
-                >
-                  <Film size={13} strokeWidth={1.5} />
-                </button>
-                <button
-                  type="button"
-                  className={mediaFilter === 'series' ? 'active' : ''}
-                  onClick={() => setMediaFilter('series')}
-                  title="Sadece Diziler"
-                >
-                  <Tv size={13} strokeWidth={1.5} />
-                </button>
-              </div>
-
-              <div className="comm-search-wrap">
-                <Search size={14} className="comm-search-icon" />
-                <input
-                  type="text"
-                  placeholder="İnceleme, film veya yazar ara..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="comm-search-input"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    className="comm-search-clear"
-                    onClick={() => setSearchQuery('')}
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
 
           {/* Active Genre Filter Indicator */}
           {selectedGenre !== 'all' && (
@@ -855,134 +843,135 @@ const CommunityPage = ({
               )}
             </div>
           ) : (
-            <div className="comm-reviews-stream">
+            <div className="comm-v2-stream">
               {displayedReviews.map((rev) => {
                 const isMine = user && rev.user && rev.user._id === user._id;
                 const isSaved =
                   (rev.imdbId && archiveImdbIds.has(rev.imdbId)) ||
                   archiveTitles.has((rev.title || '').toLowerCase().trim());
                 const isBlurred = hideSpoilers && !revealedSpoilers.has(rev.reviewKey);
+                const isFollowingAuthor = rev.user?._id && followingSet.has(String(rev.user._id));
+                const openMediaPayload = {
+                  _id: rev.mediaId,
+                  title: rev.title,
+                  originalTitle: rev.originalTitle,
+                  type: rev.mediaType || 'movie',
+                  year: rev.year,
+                  director: rev.director,
+                  genre: rev.genre || [],
+                  imdbRating: rev.imdbRating,
+                  personalRating: rev.personalRating,
+                  posterUrl: rev.posterUrl,
+                  summary: rev.summary,
+                };
 
                 return (
-                  <article key={rev.reviewKey} className="comm-review-card">
-                    {/* Subtle poster ambient glow */}
-                    {rev.posterUrl && (
+                  <article key={rev.reviewKey} className="comm-v2-card">
+                    <div className="comm-v2-card-inner">
+                      {/* Fixed 2:3 Poster Thumbnail (top-aligned, never stretches) */}
                       <div
-                        className="comm-review-glow"
-                        style={{ backgroundImage: `url(${hiResPoster(rev.posterUrl, 'w342')})` }}
-                        aria-hidden="true"
-                      />
-                    )}
-
-                    <div className="comm-review-inner">
-                      {/* Poster Thumbnail */}
-                      <div
-                        className="comm-review-poster-col"
-                        onClick={() =>
-                          onOpenDetail({
-                            _id: rev.mediaId,
-                            title: rev.title,
-                            originalTitle: rev.originalTitle,
-                            type: rev.mediaType || 'movie',
-                            year: rev.year,
-                            director: rev.director,
-                            genre: rev.genre || [],
-                            imdbRating: rev.imdbRating,
-                            personalRating: rev.personalRating,
-                            posterUrl: rev.posterUrl,
-                            summary: rev.summary,
-                          })
-                        }
+                        className="comm-v2-poster-box"
+                        onClick={() => onOpenDetail(openMediaPayload)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => e.key === 'Enter' && onOpenDetail(openMediaPayload)}
                       >
                         {rev.posterUrl ? (
                           <img
                             src={hiResPoster(rev.posterUrl, 'w342')}
                             alt={rev.title}
-                            className="comm-review-poster"
+                            className="comm-v2-poster-img"
                             loading="lazy"
                           />
                         ) : (
                           <div className="comm-review-poster-fallback">
-                            <Film size={22} />
+                            <Film size={20} />
                           </div>
                         )}
                       </div>
 
-                      {/* Main Content */}
-                      <div className="comm-review-content">
-                        {/* Author & Date Row */}
-                        <div className="comm-review-author-row">
-                          <div className="comm-author-left">
+                      {/* Main Content Column */}
+                      <div className="comm-v2-card-body">
+                        {/* Top Row: Author, Date, subtle Follow pill + Rating badge */}
+                        <div className="comm-v2-card-top">
+                          <div className="comm-v2-author-row">
                             <UserAvatar user={rev.user} size="sm" />
-                            <div>
-                              <span className="comm-author-name">
+                            <div className="comm-v2-author-meta">
+                              <span className="comm-v2-author-name">
                                 {rev.user?.username || 'Üye'}
                                 {isMine && <em className="discussion-you"> (Sen)</em>}
                               </span>
-                              <span className="comm-review-date mono">
-                                {formatDate(rev.date)}
-                              </span>
+                              <span className="comm-v2-date mono">{formatDate(rev.date)}</span>
                             </div>
+
+                            {!isMine && rev.user?._id && (
+                              <button
+                                type="button"
+                                className={`comm-v2-follow-link ${isFollowingAuthor ? 'is-following' : ''}`}
+                                disabled={followBusyId === rev.user._id}
+                                onClick={(e) => handleToggleFollow(rev.user._id, e)}
+                              >
+                                {isFollowingAuthor ? (
+                                  <>
+                                    <UserCheck size={12} /> Takip Ediliyor
+                                  </>
+                                ) : (
+                                  <>
+                                    <UserPlus size={12} /> + Takip Et
+                                  </>
+                                )}
+                              </button>
+                            )}
                           </div>
 
                           {rev.personalRating > 0 && (
-                            <span className="comm-rating-pill mono">
+                            <span className="comm-v2-rating-badge mono">
                               <Star size={12} fill="currentColor" strokeWidth={0} />
-                              {Number(rev.personalRating).toFixed(1)}
+                              <strong>{Number(rev.personalRating).toFixed(1)}</strong>
                               <small>/10</small>
                             </span>
                           )}
                         </div>
 
-                        {/* Film Title & Meta */}
-                        <div className="comm-review-film-head">
+                        {/* Middle Area: Title + Year + Type Badge + Review Text */}
+                        <div className="comm-v2-media-head">
                           <h3
-                            className="comm-film-title"
-                            onClick={() =>
-                              onOpenDetail({
-                                _id: rev.mediaId,
-                                title: rev.title,
-                                originalTitle: rev.originalTitle,
-                                type: rev.mediaType || 'movie',
-                                year: rev.year,
-                                director: rev.director,
-                                genre: rev.genre || [],
-                                imdbRating: rev.imdbRating,
-                                personalRating: rev.personalRating,
-                                posterUrl: rev.posterUrl,
-                                summary: rev.summary,
-                              })
-                            }
+                            className="comm-v2-media-title"
+                            onClick={() => onOpenDetail(openMediaPayload)}
                           >
                             {rev.title}
-                            {rev.episodeLabel && (
-                              <span className="comm-ep-tag mono">
-                                {(() => {
+                          </h3>
+                          {rev.year && <span className="comm-v2-media-year mono">{rev.year}</span>}
+                          <span className="comm-v2-type-badge mono">
+                            {rev.episodeLabel
+                              ? (() => {
                                   const m = String(rev.episodeLabel).match(/(\d+)\D+(\d+)/);
                                   return m ? `S${m[1]} B${m[2]}` : rev.episodeLabel;
-                                })()}
-                              </span>
-                            )}
-                            {!rev.episodeLabel && rev.mediaType === 'series' && (
-                              <span className="comm-ep-tag mono">DİZİ</span>
-                            )}
-                          </h3>
-                          <div className="comm-film-meta mono">
-                            {rev.year && <span>{rev.year}</span>}
-                            {rev.director && <span>{rev.director}</span>}
-                            {Array.isArray(rev.genre) && rev.genre.length > 0 && (
-                              <span>{rev.genre.slice(0, 2).join(' · ')}</span>
-                            )}
-                          </div>
+                                })()
+                              : rev.mediaType === 'series'
+                              ? 'DİZİ'
+                              : 'FİLM'}
+                          </span>
                         </div>
 
-                        {/* Editorial Blockquote with Spoiler Protection */}
+                        {(rev.director || (Array.isArray(rev.genre) && rev.genre.length > 0)) && (
+                          <div className="comm-v2-media-sub mono">
+                            {rev.director && <span>{rev.director}</span>}
+                            {rev.director && Array.isArray(rev.genre) && rev.genre.length > 0 && (
+                              <span aria-hidden="true">·</span>
+                            )}
+                            {Array.isArray(rev.genre) && rev.genre.length > 0 && (
+                              <span>{rev.genre.slice(0, 2).join(', ')}</span>
+                            )}
+                          </div>
+                        )}
+
                         <div
-                          className={`comm-quote-wrap ${isBlurred ? 'is-spoiler' : ''}`}
+                          className={`comm-v2-quote-box ${isBlurred ? 'is-spoiler' : ''}`}
                           onClick={() => isBlurred && toggleRevealSpoiler(rev.reviewKey)}
                           title={isBlurred ? 'Spoilerı görmek için tıkla' : undefined}
                         >
-                          <blockquote className="cine-review-quote">“{rev.text}”</blockquote>
+                          <p className="comm-v2-review-text">“{rev.text}”</p>
                           {isBlurred && (
                             <div className="spoiler-overlay-badge">
                               <EyeOff size={14} strokeWidth={1.5} />
@@ -991,12 +980,12 @@ const CommunityPage = ({
                           )}
                         </div>
 
-                        {/* Actions Footer */}
-                        <div className="comm-review-actions">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        {/* Bottom Action Row: Clean left Like/Reply + Ghost right Message/Archive */}
+                        <div className="comm-v2-card-footer">
+                          <div className="comm-v2-footer-left">
                             <button
                               type="button"
-                              className={`comm-like-btn ${rev.likedByMe ? 'is-liked' : ''}`}
+                              className={`comm-v2-action-btn ${rev.likedByMe ? 'is-liked' : ''}`}
                               onClick={() => handleToggleLike(rev)}
                             >
                               <Heart
@@ -1004,64 +993,43 @@ const CommunityPage = ({
                                 strokeWidth={1.75}
                                 fill={rev.likedByMe ? 'currentColor' : 'none'}
                               />
-                              <span className="mono">{rev.likesCount || 0}</span>
+                              <span>Beğen</span>
+                              {rev.likesCount > 0 && <em className="mono">{rev.likesCount}</em>}
                             </button>
 
                             <button
                               type="button"
-                              className={`comm-subtle-btn ${openRepliesKey === rev.reviewKey ? 'is-active' : ''}`}
+                              className={`comm-v2-action-btn ${openRepliesKey === rev.reviewKey ? 'is-active' : ''}`}
                               onClick={() =>
                                 setOpenRepliesKey((prev) =>
                                   prev === rev.reviewKey ? null : rev.reviewKey
                                 )
                               }
                             >
-                              <CornerDownRight size={13} strokeWidth={1.6} />
-                              <span>
-                                Yanıtla
-                                {Array.isArray(rev.replies) && rev.replies.length > 0
-                                  ? ` (${rev.replies.length})`
-                                  : ''}
-                              </span>
+                              <CornerDownRight size={13} strokeWidth={1.7} />
+                              <span>Yanıtla</span>
+                              {Array.isArray(rev.replies) && rev.replies.length > 0 && (
+                                <em className="mono">{rev.replies.length}</em>
+                              )}
                             </button>
                           </div>
 
-                          <div className="comm-actions-right">
-                            {!isMine && rev.user?._id && (
-                              <button
-                                type="button"
-                                className={`follow-toggle-btn compact ${
-                                  followingSet.has(String(rev.user._id)) ? 'is-following' : ''
-                                }`}
-                                disabled={followBusyId === rev.user._id}
-                                onClick={(e) => handleToggleFollow(rev.user._id, e)}
-                              >
-                                {followingSet.has(String(rev.user._id)) ? (
-                                  <>
-                                    <UserCheck size={12} /> Takip Ediliyor
-                                  </>
-                                ) : (
-                                  <>
-                                    <UserPlus size={12} /> Takip Et
-                                  </>
-                                )}
-                              </button>
-                            )}
-
+                          <div className="comm-v2-footer-right">
                             {!isMine && onOpenChatWithUser && (
                               <button
                                 type="button"
-                                className="comm-subtle-btn"
+                                className="comm-v2-ghost-pill"
                                 onClick={() => onOpenChatWithUser(rev.user)}
                                 title={`${rev.user?.username} ile sohbet et`}
                               >
-                                <MessageSquare size={13} strokeWidth={1.5} /> Mesaj
+                                <MessageSquare size={13} strokeWidth={1.6} />
+                                <span>Mesaj</span>
                               </button>
                             )}
 
                             <button
                               type="button"
-                              className={`cine-btn-subtle-add ${isSaved ? 'is-saved' : ''}`}
+                              className={`comm-v2-ghost-pill ${isSaved ? 'is-saved' : ''}`}
                               disabled={isSaved}
                               onClick={() =>
                                 onAddToArchive({
@@ -1080,11 +1048,13 @@ const CommunityPage = ({
                             >
                               {isSaved ? (
                                 <>
-                                  <Check size={13} strokeWidth={2} /> Arşivinde
+                                  <Check size={13} strokeWidth={2} />
+                                  <span>Arşivde</span>
                                 </>
                               ) : (
                                 <>
-                                  <Plus size={13} strokeWidth={2} /> Arşivime Ekle
+                                  <Plus size={13} strokeWidth={2} />
+                                  <span>Arşive Ekle</span>
                                 </>
                               )}
                             </button>
@@ -1115,7 +1085,7 @@ const CommunityPage = ({
                               >
                                 <input
                                   type="text"
-                                  className="discussion-input"
+                                  className="comm-v2-disc-input"
                                   placeholder="İncelemeye yanıt yaz..."
                                   value={replyDrafts[rev.reviewKey] || ''}
                                   onChange={(e) =>
@@ -1129,7 +1099,7 @@ const CommunityPage = ({
                                 />
                                 <button
                                   type="submit"
-                                  className="cine-btn cine-btn-primary"
+                                  className="comm-v2-disc-submit"
                                   disabled={
                                     sendingReplyKey === rev.reviewKey ||
                                     !(replyDrafts[rev.reviewKey] || '').trim()
@@ -1150,41 +1120,50 @@ const CommunityPage = ({
           )}
         </main>
 
-        {/* RIGHT SIDEBAR (30%, stacks below on mobile) */}
-        <aside className="community-sidebar">
-          {/* 0. SİNEFİL BUL / KULLANICI EKLE */}
-          <div className="comm-sidebar-card">
+        {/* RIGHT SIDEBAR (lg:col-span-4, sticky, spacious) */}
+        <aside className="comm-v2-sidebar">
+          {/* 0. ÜYE BUL / KULLANICI EKLE */}
+          <div className="comm-v2-side-card">
             <UserFinderPanel
               onOpenChatWithUser={onOpenChatWithUser}
               onFollowChanged={() => {
                 if (mediaFilter === 'following') fetchFollowingFeed();
               }}
               showToast={showToast}
-              title="Sinefil Bul / Kullanıcı Ekle"
-              limit={6}
+              title="Üye Bul / Kullanıcı Ekle"
+              limit={5}
+              compatMap={compatMap}
             />
           </div>
 
           {/* 1. HAFTANIN EN AKTİF ELEŞTİRMENLERİ */}
-          <div className="comm-sidebar-card">
-            <div className="sidebar-card-head">
-              <Trophy size={15} strokeWidth={1.6} className="text-amber-400" />
+          <div className="comm-v2-side-card">
+            <div className="comm-v2-side-head">
+              <Trophy size={15} strokeWidth={1.7} style={{ color: '#F59E0B' }} />
               <h3>Haftanın En Aktif Eleştirmenleri</h3>
             </div>
 
             {reviewers.length === 0 ? (
               <p className="sidebar-empty-note">Henüz aktif eleştirmen bulunmuyor.</p>
             ) : (
-              <div className="sidebar-leaderboard">
+              <div className="comm-v2-leaderboard">
                 {reviewers.slice(0, 6).map((rev, idx) => {
                   const isCurrentUser = user && rev.user._id === user._id;
                   const compat = !isCurrentUser ? compatMap[rev.user._id] : null;
                   const isExpanded = expandedCompatUserId === rev.user._id;
+                  const rankClass =
+                    idx === 0
+                      ? 'rank-gold'
+                      : idx === 1
+                      ? 'rank-silver'
+                      : idx === 2
+                      ? 'rank-bronze'
+                      : 'rank-default';
 
                   return (
-                    <div key={rev.user._id} className="sidebar-leader-block">
+                    <div key={rev.user._id} className="comm-v2-leader-block">
                       <div
-                        className={`sidebar-leader-row ${!isCurrentUser ? 'is-clickable' : ''}`}
+                        className={`comm-v2-leader-row ${!isCurrentUser ? 'is-clickable' : ''}`}
                         onClick={() => {
                           if (!isCurrentUser) {
                             setExpandedCompatUserId((prev) =>
@@ -1193,39 +1172,30 @@ const CommunityPage = ({
                           }
                         }}
                       >
-                        <span className={`leader-rank mono ${idx < 3 ? 'is-top' : ''}`}>
-                          {String(idx + 1).padStart(2, '0')}
+                        <span className={`comm-v2-rank-badge mono ${rankClass}`}>
+                          {idx + 1}
                         </span>
                         <UserAvatar user={rev.user} size="sm" />
-                        <div className="leader-info">
-                          <span className="leader-name">
+                        <div className="comm-v2-leader-info">
+                          <span className="comm-v2-leader-name" title={rev.user.username}>
                             {rev.user.username}
                             {isCurrentUser && <em className="discussion-you"> (Sen)</em>}
                           </span>
-                          <span className="leader-stats mono">
+                          <span className="comm-v2-leader-sub mono">
                             {rev.reviewCount} inceleme · {rev.totalLikesReceived} beğeni
                           </span>
-                          {/* Taste Compatibility (% Match) Badge & Thin Orange Bar */}
-                          {!isCurrentUser && compat && compat.matchScore > 0 && (
-                            <div className="compat-mini-wrap">
-                              <div className="compat-mini-head mono">
-                                <span>Zevk Uyumu</span>
-                                <strong>%{compat.matchScore}</strong>
-                              </div>
-                              <div className="compat-mini-bar">
-                                <div
-                                  className="compat-mini-fill"
-                                  style={{ width: `${compat.matchScore}%` }}
-                                />
-                              </div>
-                            </div>
-                          )}
                         </div>
-                        {!isCurrentUser && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+
+                        <div className="comm-v2-leader-right">
+                          {!isCurrentUser && compat && compat.matchScore > 0 && (
+                            <span className="comm-v2-compat-pill mono" title="Zevk uyumu">
+                              %{compat.matchScore}
+                            </span>
+                          )}
+                          {!isCurrentUser && (
                             <button
                               type="button"
-                              className={`leader-follow-btn ${
+                              className={`comm-v2-icon-btn ${
                                 followingSet.has(String(rev.user._id)) ? 'is-following' : ''
                               }`}
                               disabled={followBusyId === rev.user._id}
@@ -1242,21 +1212,21 @@ const CommunityPage = ({
                                 <UserPlus size={13} strokeWidth={1.75} />
                               )}
                             </button>
-                            {onOpenChatWithUser && (
-                              <button
-                                type="button"
-                                className="leader-chat-btn"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenChatWithUser(rev.user);
-                                }}
-                                title={`${rev.user.username} ile sohbet et`}
-                              >
-                                <MessageSquare size={13} strokeWidth={1.5} />
-                              </button>
-                            )}
-                          </div>
-                        )}
+                          )}
+                          {!isCurrentUser && onOpenChatWithUser && (
+                            <button
+                              type="button"
+                              className="comm-v2-icon-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenChatWithUser(rev.user);
+                              }}
+                              title={`${rev.user.username} ile sohbet et`}
+                            >
+                              <MessageSquare size={13} strokeWidth={1.6} />
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {/* Expanded Taste Compatibility & Shared Favorites Strip */}
@@ -1310,34 +1280,34 @@ const CommunityPage = ({
             )}
           </div>
 
-          {/* 2. POPÜLER TÜRLER / ETİKETLER */}
-          <div className="comm-sidebar-card">
-            <div className="sidebar-card-head">
-              <Tag size={15} strokeWidth={1.6} className="text-amber-400" />
+          {/* 2. POPÜLER TÜRLER & ETİKETLER */}
+          <div className="comm-v2-side-card">
+            <div className="comm-v2-side-head">
+              <Tag size={15} strokeWidth={1.7} style={{ color: '#F97316' }} />
               <h3>Popüler Türler & Etiketler</h3>
             </div>
 
-            <div className="sidebar-genre-tags">
+            <div className="comm-v2-genre-pills">
               <button
                 type="button"
-                className={`sidebar-genre-chip ${selectedGenre === 'all' ? 'active' : ''}`}
+                className={`comm-v2-genre-pill ${selectedGenre === 'all' ? 'active' : ''}`}
                 onClick={() => setSelectedGenre('all')}
               >
                 <span>Tümü</span>
-                <span className="chip-cnt mono">{reviews.length}</span>
+                <span className="comm-v2-pill-cnt mono">{reviews.length}</span>
               </button>
 
               {popularGenres.map(([genreName, count]) => (
                 <button
                   key={genreName}
                   type="button"
-                  className={`sidebar-genre-chip ${selectedGenre === genreName ? 'active' : ''}`}
+                  className={`comm-v2-genre-pill ${selectedGenre === genreName ? 'active' : ''}`}
                   onClick={() =>
                     setSelectedGenre((prev) => (prev === genreName ? 'all' : genreName))
                   }
                 >
                   <span>{genreName}</span>
-                  <span className="chip-cnt mono">{count}</span>
+                  <span className="comm-v2-pill-cnt mono">{count}</span>
                 </button>
               ))}
             </div>

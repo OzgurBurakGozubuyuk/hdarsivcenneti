@@ -37,7 +37,7 @@ const SpotlightBar = ({ onGoToCommunity, onOpenDetail }) => {
           <div className="spotlight-meta">
             <span className="spotlight-author">
               <i className="fa-solid fa-user-pen" style={{ color: 'var(--accent-color)' }}></i>{' '}
-              {spotlight.user?.username || 'Sinefil'}
+              {spotlight.user?.username || 'Üye'}
             </span>
             <span style={{ color: 'var(--text-tertiary)' }}>•</span>
             <span className="spotlight-title" onClick={() => onOpenDetail(spotlight)}>

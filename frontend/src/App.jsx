@@ -20,6 +20,7 @@ import HomePage from './components/HomePage';
 import CollectionsPage from './components/CollectionsPage';
 import DiaryPage from './components/DiaryPage';
 import RecommendModal from './components/RecommendModal';
+import Footer from './components/Footer';
 
 export function App() {
   const { user } = useAuth();
@@ -51,6 +52,8 @@ export function App() {
 
   // Modals & Navigation
   const [isAddEditModalOpen, setIsAddEditModalOpen] = useState(false);
+  const [modalInitialMode, setModalInitialMode] = useState('search');
+  const [robotPreset, setRobotPreset] = useState(null);
   const [editingItem, setEditingItem] = useState(null);
   const [detailItem, setDetailItem] = useState(null);
   const [episodeTrackerItem, setEpisodeTrackerItem] = useState(null);
@@ -467,11 +470,22 @@ export function App() {
   // Actions
   const handleOpenAddModal = () => {
     setEditingItem(null);
+    setModalInitialMode('search');
+    setRobotPreset(null);
+    setIsAddEditModalOpen(true);
+  };
+
+  const handleOpenFilmRobot = (preset = null) => {
+    setEditingItem(null);
+    setModalInitialMode('robot');
+    setRobotPreset(preset);
     setIsAddEditModalOpen(true);
   };
 
   const handleOpenEdit = (item) => {
     setEditingItem(item);
+    setModalInitialMode('search');
+    setRobotPreset(null);
     setIsAddEditModalOpen(true);
   };
 
@@ -694,6 +708,7 @@ export function App() {
             onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
           />
 
+          <div className="app-main-content">
           {/* VIEW 0: HOME SHOWCASE (VITRIN / DEFAULT) */}
           {activeView === 'home' && (
             <HomePage
@@ -704,13 +719,14 @@ export function App() {
               onAddToArchive={handleAddCommunityToArchive}
               onNavigate={handleNavigate}
               onUpdateMedia={handleUpdateSingleMedia}
+              onOpenFilmRobot={handleOpenFilmRobot}
               showToast={showToast}
             />
           )}
 
           {/* VIEW 1: COMMUNITY & POPULAR REVIEWS */}
           {activeView === 'community' && (
-            <div className="view-shell">
+            <div className="view-shell community-wide-shell">
               <CommunityPage
                 onClose={() => handleNavigate('home')}
                 onOpenDetail={handleOpenDetail}
@@ -896,6 +912,9 @@ export function App() {
               onNavigate={handleNavigate}
             />
           )}
+          </div>
+
+          <Footer onNavigate={handleNavigate} />
 
           {/* Modals */}
           <MediaModal
@@ -903,6 +922,8 @@ export function App() {
             onClose={() => setIsAddEditModalOpen(false)}
             onSave={handleSaveMedia}
             editItem={editingItem}
+            initialMode={modalInitialMode}
+            initialRobotPreset={robotPreset}
             onOpenEpisodeTracker={(item) => setEpisodeTrackerItem(item)}
             showToast={showToast}
             archiveItems={items}
